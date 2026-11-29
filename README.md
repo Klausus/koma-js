@@ -1,0 +1,132 @@
+# koma-js
+
+Librería en TypeScript para **leer archivos [Koma](https://github.com/Klausus/koma)**: cómic, manga, manhwa, manhua y webtoon en CBZ, con viñetas, textos en varios idiomas y tira vertical. Funciona en el **navegador** y en **Node.js**.
+
+Un archivo Koma es un `.cbz` normal con un `koma.json` dentro. `koma-js` abre los dos tipos:
+
+- **con datos Koma:** da acceso a páginas, viñetas, regiones de texto, traducciones e índice;
+- **sin ellos** (o si `koma.json` está roto o es de una versión mayor no soportada): lo abre como un CBZ normal, con las páginas en orden natural, y explica el motivo en `warnings`.
+
+## Características
+
+- **Lectura bajo demanda.** Solo lee el índice del ZIP y cada página cuando se pide. Admite bytes en memoria, `Blob`/`File` del navegador, ficheros en disco y **HTTP con `Range`**, sin descargar el archivo entero.
+- **ZIP robusto:** ZIP64, `stored` y `deflate`, nombres UTF-8 o CP437, comprobación de CRC32 y límites contra *zip bombs* (spec §9).
+- **Comportamiento normativo de la especificación**, comprobado con los **vectores oficiales**:
+  - alias de idioma (`es-LA` → `es-419`);
+  - selección de traducción con respaldo regional (`es-MX` → `es-419` → `es`);
+  - rectángulos contenedores;
+  - tira vertical con desbordamiento.
+- **Lectura tolerante** (spec §6.6): ignora los campos desconocidos y aplica los ficheros externos junto al CBZ (spec §2.3).
+- **Una sola dependencia:** [fflate](https://github.com/101arrowz/fflate), para descomprimir.
+
+## Instalación
+
+```sh
+npm install koma-js
+```
+
+## Uso
+
+### Navegador (un `File` de un `<input type="file">`)
+
+```ts
+import { openKoma, blobSource } from 'koma-js';
+
+const book = await openKoma(blobSource(file));
+const id = book.chooseTranslation(navigator.languages as string[]); // p. ej. "es-419-faro"
+const translation = id ? await book.translation(id) : undefined;
+
+for (const page of book.pages) {
+  const { bytes, mediaType } = await book.pageImage(page.index);
+  const url = URL.createObjectURL(new Blob([bytes], { type: mediaType }));
+  // page.panels: viñetas en orden de lectura; page.texts: regiones de texto.
+  // translation?.texts[region.id]: el texto de cada región en la traducción elegida.
+}
+```
+
+### Por HTTP, sin descargar el archivo entero
+
+```ts
+import { openKoma, httpSource } from 'koma-js';
+
+const book = await openKoma(await httpSource('https://ejemplo.org/tomo-3.cbz'));
+```
+
+El servidor tiene que admitir peticiones `Range` (respuesta 206).
+
+### Node.js
+
+```ts
+import { openKomaFile } from 'koma-js/node';
+
+const book = await openKomaFile('Mi tomo.cbz'); // también lee "Mi tomo.koma.json" y "Mi tomo.koma.*.json"
+console.log(book.metadata, book.translations);
+await book.close();
+```
+
+### Línea de comandos
+
+```sh
+npx koma info "Mi tomo.cbz" --lang es-MX,en
+```
+
+```
+Mi tomo.cbz
+  Tipo:        Koma 0.1
+  Título:      Episodio 1: Poción de vuelo
+  Lectura:     izquierda a derecha, por páginas
+  Contenido:   3 páginas, 7 viñetas, 10 regiones de texto
+  Traducciones:
+      en             en       en la imagen  100%  English (original)  (original)
+    → es             es       texto        100%  Español  (human, Juanjo Faico)
+  Elegida para es-MX, en: es
+```
+
+## API principal
+
+| | |
+|---|---|
+| `openKoma(source, opts?)` | Abre un CBZ desde una fuente o desde bytes. Opciones: `limits`, `sidecarManifest`, `sidecarTranslations`. |
+| `book.isKoma`, `book.warnings` | Si tiene datos Koma válidos, y qué se ignoró al leer. |
+| `book.metadata` | Título, serie, unidad (tomo, capítulo, episodio...), `readingDirection` y `layout`. |
+| `book.pages` | Páginas con `panels` y `texts` en orden de lectura. |
+| `book.pageImage(i)`, `book.pageInfo(i)` | Bytes y tipo de la imagen; tamaño real leyendo solo la cabecera. |
+| `book.translations`, `book.translation(id)` | Traducciones disponibles y su contenido (con caché). |
+| `book.chooseTranslation(prefs, recordada?)` | Selección normativa de la spec §6.3. |
+| `book.title(id?)`, `book.contents` | Título en una traducción e índice de capítulos. |
+| `book.strip()` + `stripY()` | Disposición de la tira vertical y posición de cada forma (spec §6.5). |
+| `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |
+| `SPEC_VERSION`, `SPEC_COMMIT` | Versión de la especificación implementada y commit exacto de `koma`. |
+
+`koma-js` **no valida** los archivos a fondo: para eso está el validador de referencia [`koma-validate`](https://github.com/Klausus/koma/tree/main/validator).
+
+## Especificación
+
+La especificación está en el submódulo [`vendor/koma`](https://github.com/Klausus/koma), fijado en un commit concreto. De ahí salen:
+
+- **los datos normativos**: tabla de alias y tabla de respaldo regional. Al compilar se copian al paquete;
+- **las pruebas**: los vectores de comportamiento y los ejemplos reales, que la librería tiene que pasar.
+
+Para actualizar a una versión nueva de la especificación:
+
+```sh
+git -C vendor/koma fetch && git -C vendor/koma checkout <commit>
+npm test
+git add vendor/koma && git commit
+```
+
+## Desarrollo
+
+```sh
+git clone --recurse-submodules https://github.com/Klausus/koma-js.git
+cd koma-js && npm install
+npm test          # vectores, ZIP y ejemplos reales
+npm run typecheck
+npm run build     # dist/
+```
+
+Requiere Node.js 22.18 o posterior, que ejecuta TypeScript sin compilar.
+
+## Licencia
+
+MIT o Apache-2.0, a tu elección: [`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE). Los datos normativos incluidos derivan en parte de Unicode CLDR (Unicode License v3); ver [`LICENSE.md` de koma](https://github.com/Klausus/koma/blob/main/LICENSE.md).

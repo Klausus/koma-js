@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Tipos, pruebas y paquete
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Comprobación de tipos
+        run: npm run typecheck
+      - name: Pruebas (vectores de la especificación, ZIP y ejemplos reales)
+        run: npm test
+      - name: Compilación del paquete
+        run: npm run build && npm pack --dry-run

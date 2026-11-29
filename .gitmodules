@@ -1,0 +1,3 @@
+[submodule "vendor/koma"]
+	path = vendor/koma
+	url = https://github.com/Klausus/koma.git

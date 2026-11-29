@@ -1,0 +1,58 @@
+{
+  "name": "koma-js",
+  "version": "0.1.0",
+  "description": "Librería para leer archivos Koma: cómic, manga, manhwa, manhua y webtoon en CBZ con viñetas, textos multidioma y tira vertical",
+  "license": "MIT OR Apache-2.0",
+  "author": "Klausus <koma@klausus.dev>",
+  "homepage": "https://github.com/Klausus/koma-js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Klausus/koma-js.git"
+  },
+  "keywords": [
+    "koma",
+    "cbz",
+    "comic",
+    "manga",
+    "manhwa",
+    "webtoon",
+    "comicinfo"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
+  },
+  "bin": {
+    "koma": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "sync-spec": "node scripts/sync-spec.mjs",
+    "build": "npm run sync-spec && tsc -p tsconfig.build.json",
+    "typecheck": "npm run sync-spec && tsc --noEmit",
+    "test": "npm run sync-spec && node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "fflate": "^0.8.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
+  }
+}
