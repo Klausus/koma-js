@@ -1,76 +1,150 @@
 #!/usr/bin/env node
-// koma: línea de comandos de koma-js. Por ahora, `koma info`.
-import { openKomaFile } from './node.ts';
+// koma: línea de comandos de koma-js.
+import { existsSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { importPath, openKomaFile, writeCbzFile } from './node.ts';
+import type { Unit } from './types.ts';
 
-const HELP = `Uso: koma info <archivo.cbz> [--lang <idiomas>] [--json]
+const HELP = `Uso:
+  koma info <archivo.cbz> [--lang <idiomas>] [--json]
+  koma import <carpeta|archivo.cbz|archivo.cbr> [opciones]
 
-Muestra qué contiene un CBZ (con o sin datos Koma): tipo de publicación, dirección de
-lectura, páginas, viñetas, regiones de texto y traducciones, y qué traducción se elegiría.
+info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección de lectura,
+         páginas, viñetas, regiones de texto y traducciones, y cuál se elegiría.
+           --lang es-MX,en   Idiomas preferidos, en orden (por defecto, el del sistema)
+           --json            Salida en JSON
 
-  --lang es-MX,en   Idiomas preferidos, en orden (por defecto, el del sistema)
-  --json            Salida en JSON`;
+import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
+         Acepta una carpeta de imágenes, un CBZ o un CBR (el CBR solo se lee: el
+         resultado siempre es un CBZ). Las páginas van en orden natural de nombre.
+           -o, --output <f>     CBZ de salida. Por defecto: <carpeta>.cbz, <nombre>.cbz
+                                para un CBR, o <nombre>.koma.cbz para un CBZ
+           --ltr | --rtl        Dirección de lectura (si no, se toma de ComicInfo.xml
+                                o se asume izquierda a derecha)
+           --lang <idioma>      Idioma rotulado en las imágenes (BCP 47, p. ej. ja)
+           --title <texto>      Título de la publicación
+           --series <texto>     Título de la serie
+           --volume <n>         Es un tomo (también --chapter, --episode, --issue)
+           --no-spreads         No marcar como doble página las imágenes apaisadas
+           --dry-run            Mostrar el resultado sin escribir nada
+           --force              Sobrescribir el CBZ de salida si ya existe`;
 
-const args = process.argv.slice(2);
-const [cmd, file] = args.filter((a) => !a.startsWith('--') && !args[args.indexOf(a) - 1]?.startsWith('--lang'));
-if (cmd !== 'info' || !file || args.includes('-h') || args.includes('--help')) {
+// --- Argumentos ---
+const argv = process.argv.slice(2);
+const flags = new Map<string, string | true>();
+const positional: string[] = [];
+const VALUED = new Set(['--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue']);
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (VALUED.has(a)) flags.set(a, argv[++i] ?? '');
+  else if (a.startsWith('-')) flags.set(a, true);
+  else positional.push(a);
+}
+const flag = (...names: string[]) => names.map((n) => flags.get(n)).find((v) => v !== undefined);
+const [cmd, target] = positional;
+if (!target || flags.has('-h') || flags.has('--help') || (cmd !== 'info' && cmd !== 'import')) {
   console.log(HELP);
-  process.exit(cmd === 'info' && file ? 0 : 2);
+  process.exit(cmd && target ? 2 : flags.has('-h') || flags.has('--help') ? 0 : 2);
 }
-const langArg = args[args.indexOf('--lang') + 1];
-const prefs = args.includes('--lang') && langArg ? langArg.split(',') : [Intl.DateTimeFormat().resolvedOptions().locale];
 
-let book;
 try {
-  book = await openKomaFile(file);
+  if (cmd === 'info') await info(target);
+  else await doImport(target);
 } catch (e) {
-  console.error(`No se puede abrir «${file}»: ${(e as Error).message}`);
-  process.exit(2);
+  console.error(`Error: ${(e as Error).message}`);
+  process.exit(1);
 }
-try {
-  const chosen = book.chooseTranslation(prefs);
-  const translations = await Promise.all(book.translations.map(async (t) => {
-    const f = await book.translation(t.id);
-    const total = book.pages.reduce((n, p) => n + p.texts.length, 0);
-    const done = f ? Object.keys(f.texts).length : 0;
-    return { ...t, source: f?.source, coverage: total ? Math.round((100 * done) / total) : null };
-  }));
-  const info = {
-    file,
-    koma: book.isKoma ? book.manifest!.koma : null,
-    title: await book.title(chosen ?? undefined),
-    unit: book.metadata.unit ?? null,
-    readingDirection: book.metadata.readingDirection,
-    layout: book.metadata.layout,
-    pages: book.pages.length,
-    panels: book.pages.reduce((n, p) => n + p.panels.length, 0),
-    texts: book.pages.reduce((n, p) => n + p.texts.length, 0),
-    contents: book.contents.map((c) => ({ id: c.id, type: c.type, number: c.number })),
-    translations,
-    preferred: prefs,
-    chosen,
-    warnings: book.warnings,
-  };
-  if (args.includes('--json')) {
-    console.log(JSON.stringify(info, null, 2));
-  } else {
-    const dir = { ltr: 'izquierda a derecha', rtl: 'derecha a izquierda' }[info.readingDirection];
-    console.log(`${info.file}`);
-    console.log(`  Tipo:        ${info.koma ? `Koma ${info.koma}` : 'CBZ normal (sin datos Koma)'}`);
-    if (info.title) console.log(`  Título:      ${info.title}`);
-    if (info.unit) console.log(`  Unidad:      ${info.unit.type}${info.unit.number ? ` ${info.unit.number}` : ''}`);
-    console.log(`  Lectura:     ${dir}, ${info.layout === 'scrolled' ? 'tira vertical' : 'por páginas'}`);
-    console.log(`  Contenido:   ${info.pages} páginas, ${info.panels} viñetas, ${info.texts} regiones de texto`);
-    if (info.contents.length) console.log(`  Índice:      ${info.contents.map((c) => `${c.type}${c.number ? ' ' + c.number : ''}`).join(', ')}`);
+
+// --- koma info ---
+async function info(file: string) {
+  const langArg = flag('--lang');
+  const prefs = typeof langArg === 'string' && langArg ? langArg.split(',') : [Intl.DateTimeFormat().resolvedOptions().locale];
+  const book = await openKomaFile(file);
+  try {
+    const chosen = book.chooseTranslation(prefs);
+    const totalTexts = book.pages.reduce((n, p) => n + p.texts.length, 0);
+    const translations = await Promise.all(book.translations.map(async (t) => {
+      const f = await book.translation(t.id);
+      const done = f ? Object.keys(f.texts).length : 0;
+      return { ...t, source: f?.source, coverage: totalTexts && f ? Math.round((100 * done) / totalTexts) : null };
+    }));
+    const data = {
+      file,
+      koma: book.isKoma ? book.manifest!.koma : null,
+      title: await book.title(chosen ?? undefined),
+      unit: book.metadata.unit ?? null,
+      readingDirection: book.metadata.readingDirection,
+      layout: book.metadata.layout,
+      pages: book.pages.length,
+      panels: book.pages.reduce((n, p) => n + p.panels.length, 0),
+      texts: totalTexts,
+      contents: book.contents.map((c) => ({ id: c.id, type: c.type, number: c.number })),
+      translations,
+      preferred: prefs,
+      chosen,
+      warnings: book.warnings,
+    };
+    if (flags.has('--json')) {
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    console.log(file);
+    console.log(`  Tipo:        ${data.koma ? `Koma ${data.koma}` : 'CBZ normal (sin datos Koma)'}`);
+    if (data.title) console.log(`  Título:      ${data.title}`);
+    if (data.unit) console.log(`  Unidad:      ${data.unit.type}${data.unit.number ? ` ${data.unit.number}` : ''}`);
+    console.log(`  Lectura:     ${data.readingDirection === 'rtl' ? 'derecha a izquierda' : 'izquierda a derecha'}, ${data.layout === 'scrolled' ? 'tira vertical' : 'por páginas'}`);
+    console.log(`  Contenido:   ${data.pages} páginas, ${data.panels} viñetas, ${data.texts} regiones de texto`);
+    if (data.contents.length) console.log(`  Índice:      ${data.contents.map((c) => `${c.type}${c.number ? ' ' + c.number : ''}`).join(', ')}`);
     if (translations.length) {
       console.log('  Traducciones:');
       for (const t of translations) {
         const src = t.source ? [t.source.type, t.source.by, t.source.publisher, t.source.date].filter(Boolean).join(', ') : '';
-        console.log(`    ${t.id === chosen ? '→' : ' '} ${t.id.padEnd(14)} ${t.lang.padEnd(8)} ${t.lettering === 'image' ? 'en la imagen' : 'texto      '}  ${t.coverage ?? '-'}%  ${t.label ?? ''}${src ? `  (${src})` : ''}${t.external ? '  [externa]' : ''}`);
+        const cov = t.coverage === null ? '  - ' : `${String(t.coverage).padStart(3)}%`;
+        console.log(`    ${t.id === chosen ? '→' : ' '} ${t.id.padEnd(14)} ${t.lang.padEnd(8)} ${t.lettering === 'image' ? 'en la imagen' : 'texto       '} ${cov}  ${t.label ?? ''}${src ? `  (${src})` : ''}${t.external ? '  [externa]' : ''}`);
       }
       console.log(`  Elegida para ${prefs.join(', ')}: ${chosen ?? 'ninguna (imágenes tal cual)'}`);
     }
-    for (const w of info.warnings) console.log(`  Aviso: ${w}`);
+    for (const w of data.warnings) console.log(`  Aviso: ${w}`);
+  } finally {
+    await book.close();
   }
-} finally {
-  await book.close();
+}
+
+// --- koma import ---
+async function doImport(input: string) {
+  const abs = resolve(input);
+  const isCbz = /\.cbz$/i.test(abs);
+  const defaultOut = isCbz
+    ? abs.replace(/\.cbz$/i, '.koma.cbz')
+    : /\.(cbr|rar)$/i.test(abs) ? abs.replace(/\.(cbr|rar)$/i, '.cbz') : join(dirname(abs), `${basename(abs)}.cbz`);
+  const out = resolve(String(flag('-o', '--output') ?? defaultOut));
+  if (out === abs) throw new Error('El CBZ de salida no puede ser el mismo que la entrada.');
+  if (existsSync(out) && !flags.has('--force') && !flags.has('--dry-run')) throw new Error(`«${out}» ya existe (usa --force para sobrescribirlo).`);
+
+  let unit: Unit | undefined;
+  for (const type of ['volume', 'chapter', 'episode', 'issue']) {
+    const v = flag(`--${type}`);
+    if (typeof v === 'string' && v) unit = { type, number: v };
+  }
+  const str = (v: string | true | undefined) => (typeof v === 'string' && v ? v : undefined);
+  const result = await importPath(abs, {
+    readingDirection: flags.has('--rtl') ? 'rtl' : flags.has('--ltr') ? 'ltr' : undefined,
+    lang: str(flag('--lang')),
+    title: str(flag('--title')),
+    series: str(flag('--series')),
+    unit,
+    detectSpreads: !flags.has('--no-spreads'),
+  });
+  try {
+    const m = result.manifest;
+    const spreads = m.pages.filter((p) => p.spread).length;
+    console.log(`${input} → ${flags.has('--dry-run') ? '(sin escribir) ' : ''}${out}`);
+    console.log(`  ${m.pages.length} páginas${spreads ? ` (${spreads} dobles)` : ''}, lectura ${m.metadata?.readingDirection === 'rtl' ? 'de derecha a izquierda' : 'de izquierda a derecha'}`);
+    if (m.metadata?.series?.title) console.log(`  Serie: ${Object.values(m.metadata.series.title)[0]}`);
+    if (m.metadata?.unit) console.log(`  Unidad: ${m.metadata.unit.type} ${m.metadata.unit.number ?? ''}`);
+    for (const w of result.warnings) console.log(`  Aviso: ${w}`);
+    if (!flags.has('--dry-run')) await writeCbzFile(out, m, result.files);
+  } finally {
+    await result.close();
+  }
 }

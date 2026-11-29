@@ -17,6 +17,7 @@ Un archivo Koma es un `.cbz` normal con un `koma.json` dentro. `koma-js` abre lo
   - rectángulos contenedores;
   - tira vertical con desbordamiento.
 - **Lectura tolerante** (spec §6.6): ignora los campos desconocidos y aplica los ficheros externos junto al CBZ (spec §2.3).
+- **Importador:** convierte una carpeta de imágenes, un CBZ o un CBR sin `koma.json` en un CBZ Koma, y escribe el CBZ en streaming.
 - **Una sola dependencia:** [fflate](https://github.com/101arrowz/fflate), para descomprimir.
 
 ## Instalación
@@ -64,9 +65,32 @@ console.log(book.metadata, book.translations);
 await book.close();
 ```
 
+### Importar imágenes sin `koma.json`
+
+```ts
+import { importPath, writeCbzFile } from 'koma-js/node';
+
+const imp = await importPath('Tomo 3/', { readingDirection: 'rtl', lang: 'ja' }); // carpeta, .cbz o .cbr
+console.log(imp.warnings);
+await writeCbzFile('Tomo 3.cbz', imp.manifest, imp.files);
+await imp.close();
+```
+
+El importador:
+
+- ordena las páginas por nombre en **orden natural** (`2` antes de `10`) y lee el tamaño de cada imagen desde su cabecera;
+- marca como **doble página** las imágenes apaisadas;
+- toma de `ComicInfo.xml` la dirección de lectura (`<Manga>YesAndRightToLeft</Manga>`), la serie, el tomo y el idioma, salvo que se indiquen;
+- descarta la basura de sistema (`__MACOSX`, `.DS_Store`, `Thumbs.db`...);
+- escribe `koma.json` como primera entrada y las imágenes **sin recomprimir**.
+
+**El CBR solo es una entrada:** se extrae y el resultado siempre es un CBZ. Para extraerlo se usa `bsdtar` (libarchive, licencia BSD), que viene con macOS y BSD; en Linux se instala con `libarchive-tools`. Si no está, se prueba con 7-Zip o `unrar`. En el navegador, `importImages` y `writeCbz` funcionan igual con la lista de ficheros de un ZIP o de una carpeta elegida por el usuario.
+
 ### Línea de comandos
 
 ```sh
+npx koma import "Tomo 3/" --rtl --lang ja --volume 3     # → "Tomo 3.cbz"
+npx koma import "Número 12.cbr" --ltr                     # → "Número 12.cbz"
 npx koma info "Mi tomo.cbz" --lang es-MX,en
 ```
 
@@ -95,6 +119,8 @@ Mi tomo.cbz
 | `book.chooseTranslation(prefs, recordada?)` | Selección normativa de la spec §6.3. |
 | `book.title(id?)`, `book.contents` | Título en una traducción e índice de capítulos. |
 | `book.strip()` + `stripY()` | Disposición de la tira vertical y posición de cada forma (spec §6.5). |
+| `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). |
+| `importPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |
 | `SPEC_VERSION`, `SPEC_COMMIT` | Versión de la especificación implementada y commit exacto de `koma`. |
 
@@ -120,7 +146,7 @@ git add vendor/koma && git commit
 ```sh
 git clone --recurse-submodules https://github.com/Klausus/koma-js.git
 cd koma-js && npm install
-npm test          # vectores, ZIP y ejemplos reales
+npm test          # vectores, ZIP, ejemplos reales e importador (validado con koma-validate)
 npm run typecheck
 npm run build     # dist/
 ```

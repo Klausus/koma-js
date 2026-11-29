@@ -17,10 +17,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: bsdtar (libarchive) para las pruebas de CBR
+        run: sudo apt-get update -q && sudo apt-get install -y -q libarchive-tools
       - run: npm ci
       - name: Comprobación de tipos
         run: npm run typecheck
-      - name: Pruebas (vectores de la especificación, ZIP y ejemplos reales)
+      - name: Pruebas (vectores de la especificación, ZIP, ejemplos reales e importador)
         run: npm test
       - name: Compilación del paquete
         run: npm run build && npm pack --dry-run
