@@ -2,7 +2,7 @@
 // koma: línea de comandos de koma-js.
 import { existsSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { importPath, openKomaFile, writeCbzFile } from './node.ts';
+import { importPath, importWebtoonPath, openKomaFile, writeCbzFile } from './node.ts';
 import type { Unit } from './types.ts';
 
 const HELP = `Uso:
@@ -26,6 +26,9 @@ import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
            --series <texto>     Título de la serie
            --volume <n>         Es un tomo (también --chapter, --episode, --issue)
            --no-spreads         No marcar como doble página las imágenes apaisadas
+           --webtoon            Tira vertical: tramos intactos, layout "scrolled" y
+                                viñetas detectadas por los huecos entre ellas
+           --no-panels          Con --webtoon: no detectar viñetas
            --dry-run            Mostrar el resultado sin escribir nada
            --force              Sobrescribir el CBZ de salida si ya existe`;
 
@@ -127,19 +130,27 @@ async function doImport(input: string) {
     if (typeof v === 'string' && v) unit = { type, number: v };
   }
   const str = (v: string | true | undefined) => (typeof v === 'string' && v ? v : undefined);
-  const result = await importPath(abs, {
-    readingDirection: flags.has('--rtl') ? 'rtl' : flags.has('--ltr') ? 'ltr' : undefined,
+  const common = {
+    readingDirection: flags.has('--rtl') ? 'rtl' as const : flags.has('--ltr') ? 'ltr' as const : undefined,
     lang: str(flag('--lang')),
     title: str(flag('--title')),
     series: str(flag('--series')),
     unit,
-    detectSpreads: !flags.has('--no-spreads'),
-  });
+  };
+  const result = flags.has('--webtoon')
+    ? await importWebtoonPath(abs, { ...common, panels: !flags.has('--no-panels') })
+    : await importPath(abs, { ...common, detectSpreads: !flags.has('--no-spreads') });
   try {
     const m = result.manifest;
     const spreads = m.pages.filter((p) => p.spread).length;
     console.log(`${input} → ${flags.has('--dry-run') ? '(sin escribir) ' : ''}${out}`);
-    console.log(`  ${m.pages.length} páginas${spreads ? ` (${spreads} dobles)` : ''}, lectura ${m.metadata?.readingDirection === 'rtl' ? 'de derecha a izquierda' : 'de izquierda a derecha'}`);
+    if (m.metadata?.layout === 'scrolled') {
+      const panels = m.pages.reduce((n, p) => n + (p.panels?.length ?? 0), 0);
+      const overflow = m.pages.reduce((n, p) => n + (p.panels ?? []).filter((v) => v.shape.type === 'rect' && v.shape.y + v.shape.h > 1.0001).length, 0);
+      console.log(`  Tira vertical: ${m.pages.length} tramos, ${panels} viñetas${overflow ? ` (${overflow} cruzan de un tramo a otro)` : ''}`);
+    } else {
+      console.log(`  ${m.pages.length} páginas${spreads ? ` (${spreads} dobles)` : ''}, lectura ${m.metadata?.readingDirection === 'rtl' ? 'de derecha a izquierda' : 'de izquierda a derecha'}`);
+    }
     if (m.metadata?.series?.title) console.log(`  Serie: ${Object.values(m.metadata.series.title)[0]}`);
     if (m.metadata?.unit) console.log(`  Unidad: ${m.metadata.unit.type} ${m.metadata.unit.number ?? ''}`);
     for (const w of result.warnings) console.log(`  Aviso: ${w}`);

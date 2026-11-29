@@ -13,6 +13,10 @@ import { importImages, ImportError, type ImportOptions, type ImportResult, type 
 import { writeCbz, type Sink } from './write.ts';
 import type { Manifest } from './types.ts';
 import { ZipReader } from './zip.ts';
+import jpeg from 'jpeg-js';
+import { imageInfo } from './imagesize.ts';
+import { decodePng, type Decoder } from './pixels.ts';
+import { importWebtoon, type WebtoonOptions } from './webtoon.ts';
 
 /** Fichero en disco leído por partes. Hay que cerrarlo (`close`) al terminar. */
 export async function fileSource(path: string): Promise<RandomAccessSource> {
@@ -107,32 +111,64 @@ export interface PathImport extends ImportResult {
   close(): Promise<void>;
 }
 
-/** Importa una carpeta de imágenes, un CBZ o un CBR sin koma.json. */
-export async function importPath(path: string, opts: ImportOptions = {}): Promise<PathImport> {
-  if ((await stat(path)).isDirectory()) {
-    return { ...(await importImages(await walkFiles(path), opts)), close: async () => {} };
-  }
-  if (/\.cbr$/i.test(path) || /\.rar$/i.test(path)) {
+/** Abre la entrada de una importación: carpeta, CBZ o CBR (que se extrae a una carpeta temporal). */
+export async function openInput(path: string): Promise<{ files: InputFile[]; close(): Promise<void> }> {
+  if ((await stat(path)).isDirectory()) return { files: await walkFiles(path), close: async () => {} };
+  if (/\.(cbr|rar)$/i.test(path)) {
     const dir = await mkdtemp(join(tmpdir(), 'koma-cbr-'));
     const close = () => rm(dir, { recursive: true, force: true });
     try {
       await extractRar(path, dir);
-      return { ...(await importImages(await walkFiles(dir), opts)), close };
+      return { files: await walkFiles(dir), close };
     } catch (e) {
       await close();
       throw e;
     }
   }
   const source = await fileSource(path);
-  const close = async () => { await source.close?.(); };
   try {
     const zip = await ZipReader.open(source);
-    const files = zip.names().map((name) => ({ name, read: () => zip.read(name) }));
-    return { ...(await importImages(files, opts)), close };
+    return { files: zip.names().map((name) => ({ name, read: () => zip.read(name) })), close: async () => { await source.close?.(); } };
   } catch (e) {
-    await close();
+    await source.close?.();
     throw e;
   }
+}
+
+async function withInput(path: string, fn: (files: InputFile[]) => Promise<ImportResult>): Promise<PathImport> {
+  const input = await openInput(path);
+  try {
+    return { ...(await fn(input.files)), close: input.close };
+  } catch (e) {
+    await input.close();
+    throw e;
+  }
+}
+
+/** Importa una carpeta de imágenes, un CBZ o un CBR sin koma.json (cómic o manga, por páginas). */
+export function importPath(path: string, opts: ImportOptions = {}): Promise<PathImport> {
+  return withInput(path, (files) => importImages(files, opts));
+}
+
+/** Decodificador para Node: PNG (propio) y JPEG (jpeg-js), con límites de tamaño. */
+export const nodeDecoder: Decoder = (bytes) => {
+  const type = imageInfo(bytes)?.mediaType;
+  if (type === 'image/png') return decodePng(bytes);
+  if (type === 'image/jpeg') {
+    const img = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true, maxResolutionInMP: 200, maxMemoryUsageInMB: 1024 });
+    return { width: img.width, height: img.height, data: img.data };
+  }
+  return undefined;
+};
+
+/**
+ * Importa una tira vertical (webtoon): tramos intactos, layout "scrolled" y viñetas detectadas.
+ * Con `panels: false` no se detectan viñetas.
+ */
+export function importWebtoonPath(path: string, opts: WebtoonOptions & { panels?: boolean } = {}): Promise<PathImport> {
+  const { panels = true, ...rest } = opts;
+  const decode = panels ? (rest.decode ?? nodeDecoder) : undefined;
+  return withInput(path, (files) => importWebtoon(files, { ...rest, decode }));
 }
 
 /** Escribe un CBZ en disco en streaming. */

@@ -18,7 +18,7 @@ Un archivo Koma es un `.cbz` normal con un `koma.json` dentro. `koma-js` abre lo
   - tira vertical con desbordamiento.
 - **Lectura tolerante** (spec §6.6): ignora los campos desconocidos y aplica los ficheros externos junto al CBZ (spec §2.3).
 - **Importador:** convierte una carpeta de imágenes, un CBZ o un CBR sin `koma.json` en un CBZ Koma, y escribe el CBZ en streaming.
-- **Una sola dependencia:** [fflate](https://github.com/101arrowz/fflate), para descomprimir.
+- **Dependencias mínimas:** [fflate](https://github.com/101arrowz/fflate) para comprimir y descomprimir y, solo en la parte de Node, [jpeg-js](https://github.com/eugeneware/jpeg-js) para detectar viñetas en JPEG.
 
 ## Instalación
 
@@ -85,6 +85,27 @@ El importador:
 - descarta la basura de sistema (`__MACOSX`, `.DS_Store`, `Thumbs.db`...);
 - escribe `koma.json` como primera entrada y las imágenes **sin recomprimir**.
 
+### Webtoon (tira vertical)
+
+```ts
+import { importWebtoonPath, writeCbzFile } from 'koma-js/node';
+
+const imp = await importWebtoonPath('Episodio 27/', { unit: { type: 'episode', number: '27' } });
+await writeCbzFile('Episodio 27.cbz', imp.manifest, imp.files);
+await imp.close();
+```
+
+- **Los tramos se conservan intactos**, sin recodificar: un lector de CBZ clásico los ve igual que antes.
+- **Las viñetas se detectan solas**, buscando los huecos de color uniforme entre ellas a lo largo de la tira entera. Las que cruzan de un tramo a otro se expresan con **desbordamiento** (spec §6.5.1).
+- **Con tramos de anchos distintos** no se puede desbordar (S22): esas viñetas se parten en un trozo por tramo, con aviso.
+- **Volver a cortar los tramos** entre viñetas queda para el editor.
+
+Detectar viñetas requiere decodificar las imágenes:
+- en Node, PNG con un decodificador propio y JPEG con [jpeg-js](https://github.com/eugeneware/jpeg-js), en JavaScript puro;
+- en el navegador, `importWebtoon` recibe un `decode` que puede usar el decodificador del propio navegador (`createImageBitmap` + `OffscreenCanvas`).
+
+Con el episodio 1 de Pepper&Carrot cortado en tramos, la detección coincide con las viñetas anotadas a mano con una diferencia máxima de 0,4 % (unos 4 px en 1.200).
+
 **El CBR solo es una entrada:** se extrae y el resultado siempre es un CBZ. Para extraerlo se usa `bsdtar` (libarchive, licencia BSD), que viene con macOS y BSD; en Linux se instala con `libarchive-tools`. Si no está, se prueba con 7-Zip o `unrar`. En el navegador, `importImages` y `writeCbz` funcionan igual con la lista de ficheros de un ZIP o de una carpeta elegida por el usuario.
 
 ### Línea de comandos
@@ -92,6 +113,7 @@ El importador:
 ```sh
 npx koma import "Tomo 3/" --rtl --lang ja --volume 3     # → "Tomo 3.cbz"
 npx koma import "Número 12.cbr" --ltr                     # → "Número 12.cbz"
+npx koma import "Episodio 27/" --webtoon --episode 27     # → tira vertical con viñetas detectadas
 npx koma info "Mi tomo.cbz" --lang es-MX,en
 ```
 
@@ -121,7 +143,8 @@ Mi tomo.cbz
 | `book.title(id?)`, `book.contents` | Título en una traducción e índice de capítulos. |
 | `book.strip()` + `stripY()` | Disposición de la tira vertical y posición de cada forma (spec §6.5). |
 | `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). |
-| `importPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
+| `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |
+| `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |
 | `SPEC_VERSION`, `SPEC_COMMIT` | Versión de la especificación implementada y commit exacto de `koma`. |
 

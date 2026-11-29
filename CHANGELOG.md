@@ -10,6 +10,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 - `writeCbz` / `writeCbzFile`: escritura de CBZ en streaming, con `koma.json` primero e imágenes sin recomprimir.
 - `koma import` en la línea de comandos.
 - Índice de capítulos (`contents`) desde los marcadores `Bookmark` de `ComicInfo.xml`, con ids estables (`ch-12`, `ep-3`), portada (`FrontCover`) y `DoublePage`. Las páginas `Deleted` se conservan con aviso.
+- Importador de webtoon (`importWebtoon`, `importWebtoonPath`, `koma import --webtoon`): tramos intactos, `layout: "scrolled"` y viñetas detectadas por los huecos uniformes a lo largo de la tira, con desbordamiento entre tramos (spec §6.5.1) o, si los anchos difieren, viñetas partidas con aviso.
+- Decodificador PNG propio (`decodePng`) y JPEG con jpeg-js en Node.
 - Las pruebas validan cada resultado con el validador de referencia de la especificación (`koma-validate`, desde el submódulo).
 
 ### 0.1.0
