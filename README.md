@@ -81,6 +81,7 @@ El importador:
 - ordena las páginas por nombre en **orden natural** (`2` antes de `10`) y lee el tamaño de cada imagen desde su cabecera;
 - marca como **doble página** las imágenes apaisadas;
 - toma de `ComicInfo.xml` la dirección de lectura (`<Manga>YesAndRightToLeft</Manga>`), la serie, el tomo y el idioma, salvo que se indiquen;
+- crea el **índice de capítulos** a partir de los marcadores (`<Page Bookmark="Capítulo 12">`) de `ComicInfo.xml`: reconoce "Capítulo 12", "Chapter 12.5", "Ch. 7", "Episodio 3" o "第13話", y usa ids estables (`ch-12`) para que el mismo capítulo tenga el mismo id en su CBZ suelto y en el tomo. También respeta `DoublePage="true"`;
 - descarta la basura de sistema (`__MACOSX`, `.DS_Store`, `Thumbs.db`...);
 - escribe `koma.json` como primera entrada y las imágenes **sin recomprimir**.
 

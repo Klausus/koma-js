@@ -1,10 +1,10 @@
 // Importador: imágenes de cómic o manga sin koma.json (carpeta, CBZ o CBR ya extraído) → manifiesto Koma.
 // Funciona en el navegador y en Node: recibe una lista de ficheros que se leen bajo demanda.
 import { isSafePath } from './book.ts';
-import { parseComicInfo } from './comicinfo.ts';
+import { parseComicInfo, type ComicInfoPage } from './comicinfo.ts';
 import { imageInfo } from './imagesize.ts';
 import { canonicalLang } from './lang.ts';
-import type { LocalizedText, Manifest, Page, ReadingDirection, TranslationRef, Unit } from './types.ts';
+import type { ContentsEntry, LocalizedText, Manifest, Page, ReadingDirection, TranslationRef, Unit } from './types.ts';
 
 /** Un fichero de entrada: nombre (ruta relativa con "/") y lectura bajo demanda. */
 export interface InputFile {
@@ -43,6 +43,21 @@ const PAGE_IMAGE = /\.(jpe?g|png|webp|gif)$/i;
 const OTHER_IMAGE = /\.(avif|jxl|bmp|tiff?)$/i;
 const natural = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
 
+/**
+ * Interpreta el texto de un marcador (Bookmark) de ComicInfo.xml:
+ * "Capítulo 12", "Chapter 12.5", "Ch. 7", "Episodio 3", "第13話", "Extra"...
+ */
+export function parseBookmark(text: string): { type: string; number?: string } {
+  const num = (s: string) => s.replace(',', '.');
+  let m = text.match(/^\s*(cap[ií]tulo|chapter|chap\.?|ch\.?|cap\.?|episodio|episode|ep\.?)\s*#?\s*(\d+(?:[.,]\d+)?)/i);
+  if (m) return { type: /^(episod|ep)/i.test(m[1]) ? 'episode' : 'chapter', number: num(m[2]) };
+  m = text.match(/第\s*(\d+(?:\.\d+)?)\s*[話话回章]/);
+  if (m) return { type: 'chapter', number: m[1] };
+  if (/^\s*(extra|bonus|omake|especial|special)/i.test(text)) return { type: 'extra' };
+  if (/^\s*(portada|cover)/i.test(text)) return { type: 'cover' };
+  return { type: 'other' };
+}
+
 /** Basura que añaden los sistemas operativos al comprimir. */
 export function isJunk(name: string): boolean {
   return name.startsWith('__MACOSX/') || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(name) || /(^|\/)\._/.test(name);
@@ -70,7 +85,16 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
   const candidates = files.filter((f) => PAGE_IMAGE.test(f.name)).sort((a, b) => natural(a.name, b.name));
   if (!candidates.length) throw new ImportError('No hay imágenes de página (JPEG, PNG, WebP o GIF).');
 
+  // <Page Image="n"> de ComicInfo.xml se refiere a la n-ésima imagen en orden natural (empezando en 0).
+  const ciPage = new Map<InputFile, ComicInfoPage>();
+  for (const cp of ci?.pages ?? []) {
+    const f = candidates[cp.image];
+    if (f) ciPage.set(f, cp);
+    else warnings.push(`ComicInfo.xml: <Page Image="${cp.image}"> no corresponde a ninguna imagen; se ignora.`);
+  }
+
   const pages: Page[] = [];
+  const pageFiles: InputFile[] = [];
   const unreadable = new Set<InputFile>();
   for (const f of candidates) {
     const info = imageInfo(await f.read());
@@ -79,9 +103,12 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
       unreadable.add(f);
       continue;
     }
+    const cp = ciPage.get(f);
     const page: Page = { id: `p${pages.length + 1}`, image: f.name, width: info.width, height: info.height };
-    if (opts.detectSpreads !== false && info.width > info.height) page.spread = true;
+    if (cp?.doublePage === true || (opts.detectSpreads !== false && info.width > info.height)) page.spread = true;
+    if (cp?.type === 'Deleted') warnings.push(`«${f.name}»: ComicInfo.xml la marca como Deleted; se conserva como página.`);
     pages.push(page);
+    pageFiles.push(f);
   }
   if (!pages.length) throw new ImportError('Ninguna imagen de página se puede leer.');
 
@@ -102,6 +129,35 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
   const unit = opts.unit ?? (ci?.volume ? { type: 'volume', number: ci.volume } : undefined);
   const translations: TranslationRef[] | undefined = lang ? [{ id: key, lang: key, lettering: 'image' }] : undefined;
 
+  // Índice desde los marcadores (Bookmark) de ComicInfo.xml: cada marcador empieza una entrada,
+  // que acaba en la página anterior al siguiente. Ids estables entre archivos: ch-<número>.
+  const contents: ContentsEntry[] = [];
+  const ids = new Set(pages.map((p) => p.id));
+  const uniqueId = (base: string) => {
+    let id = base;
+    for (let n = 2; ids.has(id); n++) id = `${base}-${n}`;
+    ids.add(id);
+    return id;
+  };
+  const marks = pageFiles.flatMap((f, k) => (ciPage.get(f)?.bookmark ? [{ k, text: ciPage.get(f)!.bookmark! }] : []));
+  if (marks.length) {
+    const cover = pageFiles.findIndex((f, k) => k < marks[0].k && ciPage.get(f)?.type === 'FrontCover');
+    if (cover >= 0) contents.push({ id: uniqueId('cover'), type: 'cover', start: pages[cover].id, end: pages[cover].id });
+    marks.forEach((m, n) => {
+      const end = n + 1 < marks.length ? marks[n + 1].k - 1 : pages.length - 1;
+      const { type, number } = parseBookmark(m.text);
+      const prefix = type === 'episode' ? 'ep' : type === 'chapter' ? 'ch' : null;
+      contents.push({
+        id: uniqueId(prefix && number ? `${prefix}-${number}` : `s${n + 1}`),
+        type,
+        ...(number ? { number } : {}),
+        title: { [key]: m.text },
+        start: pages[m.k].id,
+        end: pages[end].id,
+      });
+    });
+  }
+
   const manifest: Manifest = {
     koma: '0.1',
     ...(opts.id ? { id: opts.id } : {}),
@@ -112,6 +168,7 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
       readingDirection,
       layout: 'paged',
     },
+    ...(contents.length ? { contents } : {}),
     ...(translations ? { translations } : {}),
     pages,
   };

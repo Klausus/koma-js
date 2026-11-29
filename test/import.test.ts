@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { strToU8, zipSync } from 'fflate';
 import { openCbz, validatePackage } from 'koma-validate';
-import { importImages, openKoma, ZipReader, bytesSource, writeCbzBytes } from '../src/index.ts';
+import { importImages, openKoma, parseBookmark, ZipReader, bytesSource, writeCbzBytes } from '../src/index.ts';
 import { extractRar, importPath, writeCbzFile } from '../src/node.ts';
 
 const run = promisify(execFile);
@@ -130,4 +130,65 @@ test('línea de comandos: koma import y koma info', async () => {
   assert.deepEqual(data.unit, { type: 'chapter', number: '7' });
   assert.deepEqual(data.translations.map((t: { id: string }) => t.id), ['ja'], 'el alias jp → ja se aplica');
   await assert.rejects(run(process.execPath, [cli, 'import', dir]), /ya existe/);
+});
+
+test('marcadores de ComicInfo.xml: reconoce capítulos, episodios y extras', () => {
+  const cases: [string, { type: string; number?: string }][] = [
+    ['Capítulo 12', { type: 'chapter', number: '12' }],
+    ['Chapter 12.5: La tormenta', { type: 'chapter', number: '12.5' }],
+    ['Ch. 7', { type: 'chapter', number: '7' }],
+    ['Cap 3,5', { type: 'chapter', number: '3.5' }],
+    ['Episodio 4', { type: 'episode', number: '4' }],
+    ['Ep. 10', { type: 'episode', number: '10' }],
+    ['第13話 帰り道', { type: 'chapter', number: '13' }],
+    ['Extra: entrevista', { type: 'extra' }],
+    ['Portada', { type: 'cover' }],
+    ['Prólogo', { type: 'other' }],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(parseBookmark(text), expected, text);
+});
+
+test('índice desde los marcadores de ComicInfo.xml, DoublePage y páginas Deleted', async () => {
+  const dir = join(tmp(), 'Tomo 4');
+  mkdirSync(dir);
+  for (let n = 1; n <= 8; n++) writeFileSync(join(dir, `${String(n).padStart(2, '0')}.png`), png(1000, 1500));
+  writeFileSync(join(dir, 'ComicInfo.xml'), `<?xml version="1.0"?>
+<ComicInfo><Manga>YesAndRightToLeft</Manga><LanguageISO>es</LanguageISO>
+  <Pages>
+    <Page Image="0" Type="FrontCover" />
+    <Page Image="1" Bookmark="Capítulo 12" />
+    <Page Image="2" Type="Deleted" />
+    <Page Image="3" Bookmark="Chapter 12.5" />
+    <Page Image="5" Bookmark="第13話" />
+    <Page Image="6" DoublePage="true" />
+    <Page Image="7" Bookmark="Extra: entrevista" />
+    <Page Image="20" Bookmark="No existe" />
+  </Pages>
+</ComicInfo>`);
+  const imp = await importPath(dir);
+  const out = `${dir}.cbz`;
+  await writeCbzFile(out, imp.manifest, imp.files);
+  await imp.close();
+
+  assert.deepEqual(imp.manifest.contents?.map((c) => [c.id, c.type, c.number, c.start, c.end]), [
+    ['cover', 'cover', undefined, 'p1', 'p1'],
+    ['ch-12', 'chapter', '12', 'p2', 'p3'],
+    ['ch-12.5', 'chapter', '12.5', 'p4', 'p5'],
+    ['ch-13', 'chapter', '13', 'p6', 'p7'],
+    ['s4', 'extra', undefined, 'p8', 'p8'],
+  ]);
+  assert.deepEqual(imp.manifest.contents?.[1].title, { es: 'Capítulo 12' });
+  assert.equal(imp.manifest.pages[6].spread, true, 'DoublePage="true" aunque la imagen no sea apaisada');
+  assert.equal(imp.manifest.pages.length, 8, 'la página Deleted se conserva');
+  assert.match(imp.warnings.join(' '), /Deleted; se conserva/);
+  assert.match(imp.warnings.join(' '), /Image="20"> no corresponde/);
+  const v = validate(out);
+  assert.deepEqual(v.rules, [], JSON.stringify(v.issues));
+});
+
+test('números de capítulo repetidos: ids únicos', async () => {
+  const files = Array.from({ length: 3 }, (_, k) => ({ name: `${k + 1}.png`, read: async () => png(10, 15) }));
+  const ci = '<ComicInfo><Pages><Page Image="0" Bookmark="Capítulo 5"/><Page Image="1" Bookmark="Capítulo 5"/><Page Image="2" Bookmark="Otro"/></Pages></ComicInfo>';
+  const r = await importImages([...files, { name: 'ComicInfo.xml', read: async () => strToU8(ci) }], { readingDirection: 'ltr' });
+  assert.deepEqual(r.manifest.contents?.map((c) => c.id), ['ch-5', 'ch-5-2', 's3']);
 });

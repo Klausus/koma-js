@@ -9,6 +9,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 - `importImages` / `importPath`: carpeta de imágenes, CBZ o CBR sin `koma.json` → CBZ Koma de cómic o manga (`ltr`/`rtl`), con orden natural, tamaño real de cada página, detección de dobles páginas, metadatos de `ComicInfo.xml` y limpieza de basura de sistema. El CBR solo se usa como entrada (extracción con bsdtar, 7-Zip o unrar).
 - `writeCbz` / `writeCbzFile`: escritura de CBZ en streaming, con `koma.json` primero e imágenes sin recomprimir.
 - `koma import` en la línea de comandos.
+- Índice de capítulos (`contents`) desde los marcadores `Bookmark` de `ComicInfo.xml`, con ids estables (`ch-12`, `ep-3`), portada (`FrontCover`) y `DoublePage`. Las páginas `Deleted` se conservan con aviso.
 - Las pruebas validan cada resultado con el validador de referencia de la especificación (`koma-validate`, desde el submódulo).
 
 ### 0.1.0

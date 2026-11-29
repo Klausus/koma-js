@@ -8,6 +8,18 @@ export interface ComicInfo {
   /** Yes, No, YesAndRightToLeft… */
   manga?: string;
   languageISO?: string;
+  /** Elementos <Page> de <Pages> (ComicInfo 2.0). */
+  pages: ComicInfoPage[];
+}
+
+export interface ComicInfoPage {
+  /** Índice de la página, empezando en 0. */
+  image: number;
+  /** FrontCover, InnerCover, Roundup, Story, Advertisement, Editorial, Letters, Preview, BackCover, Other, Deleted. */
+  type?: string;
+  doublePage?: boolean;
+  /** Marca de inicio de capítulo o sección (texto libre). */
+  bookmark?: string;
 }
 
 const decode = (s: string) =>
@@ -28,5 +40,20 @@ export function parseComicInfo(xml: string): ComicInfo {
     volume: tag('Volume'),
     manga: tag('Manga'),
     languageISO: tag('LanguageISO'),
+    pages: [...xml.matchAll(/<Page\b([^>]*?)\/?>/gi)].flatMap((m) => {
+      const attr = (name: string) => {
+        const a = m[1].match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, 'i')) ?? m[1].match(new RegExp(`\\b${name}\\s*=\\s*'([^']*)'`, 'i'));
+        return a ? decode(a[1]) : undefined;
+      };
+      const image = Number(attr('Image'));
+      if (!Number.isInteger(image) || image < 0) return [];
+      const dp = attr('DoublePage');
+      return [{
+        image,
+        type: attr('Type') || undefined,
+        doublePage: dp === undefined ? undefined : dp.toLowerCase() === 'true',
+        bookmark: attr('Bookmark')?.trim() || undefined,
+      }];
+    }),
   };
 }
