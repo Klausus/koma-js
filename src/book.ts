@@ -8,7 +8,7 @@ import { canonicalLang } from './lang.ts';
 import { selectTranslation } from './select.ts';
 import { bytesSource, type RandomAccessSource } from './sources.ts';
 import type {
-  ContentsEntry, Layout, LocalizedText, Manifest, Page, Panel, ReadingDirection, Shape, TextRegion,
+  ContentsEntry, Creator, Layout, LocalizedText, Manifest, Page, Panel, ReadingDirection, Shape, TextRegion,
   TranslationFile, TranslationRef, Unit,
 } from './types.ts';
 import { ZipReader, type ZipLimits } from './zip.ts';
@@ -42,6 +42,13 @@ export interface BookMetadata {
   unit?: Unit;
   readingDirection: ReadingDirection;
   layout: Layout;
+  /** Catálogo (D26). */
+  synopsis?: LocalizedText;
+  seriesSynopsis?: LocalizedText;
+  creators: Creator[];
+  categories: string[];
+  genres: string[];
+  tags?: Record<string, string[]>;
 }
 
 const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl|bmp)$/i;
@@ -135,6 +142,14 @@ export class KomaBook {
       unit: manifest?.metadata?.unit,
       readingDirection: rd,
       layout: manifest?.metadata?.layout === 'scrolled' ? 'scrolled' : 'paged',
+      synopsis: localized(manifest?.metadata?.synopsis),
+      seriesSynopsis: localized(manifest?.metadata?.series?.synopsis),
+      creators: (Array.isArray(manifest?.metadata?.creators) ? manifest!.metadata!.creators : [])
+        .filter((c): c is Creator => isObj(c) && isObj(c.name) && Array.isArray(c.roles))
+        .map((c) => ({ name: localized(c.name) ?? {}, roles: c.roles.filter((r): r is string => typeof r === 'string') })),
+      categories: (Array.isArray(manifest?.metadata?.categories) ? manifest!.metadata!.categories : []).filter((x): x is string => typeof x === 'string'),
+      genres: (Array.isArray(manifest?.metadata?.genres) ? manifest!.metadata!.genres : []).filter((x): x is string => typeof x === 'string'),
+      tags: isObj(manifest?.metadata?.tags) ? manifest!.metadata!.tags : undefined,
     };
 
     let pages: BookPage[];

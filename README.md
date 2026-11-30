@@ -131,15 +131,26 @@ Si un CBZ, CBR o carpeta tiene ese JSON al lado (o en `panel_result/`), `koma im
 - Cada página del JSON se asocia por el nombre de su imagen y, si no lo trae, por número (en orden natural, como KOReader).
 - El orden de las viñetas del JSON es el orden de lectura.
 
+### Datos de catálogo
+
+Koma guarda, todo opcional (spec §4.2):
+- **Sinopsis:** de la obra, de la publicación y de cada capítulo, en varios idiomas.
+- **Autoría con roles:** `story-and-art`, `story`, `art`, `colors`…, con el nombre en varias escrituras.
+- **Categorías:** `manga`, `manhwa`, `european`, `webtoon`, `4koma`…
+- **Géneros:** de un vocabulario común.
+- **Etiquetas libres:** por idioma.
+
+Los importadores los leen de donde existan: `ComicInfo.xml`, EPUB (`dc:creator` con rol, `dc:description`, `dc:subject`), ACBF, Divina y PDF. Los géneros escritos a mano se reconocen en español e inglés ("Ciencia ficción", "Sci-Fi"); lo demás queda como etiqueta. `koma info` los muestra.
+
 ### ComicInfo.xml
 
 Cada CBZ que escribe `koma-js` lleva un `ComicInfo.xml` coherente con `koma.json`. Así los lectores que no conocen Koma (Mihon, Komga, Kavita, KOReader…) muestran bien la serie, el título y el número, la portada, las dobles páginas y los capítulos.
 
 - **Qué se escribe:** solo lo que Koma sabe.
-  - `Title`, `Series`, `Volume` o `Number`, `Translator`, `PageCount`, `LanguageISO`, `Manga` (`YesAndRightToLeft`) y `GTIN` (si el identificador es un ISBN);
+  - `Title`, `Series`, `Volume` o `Number`, `Summary`, autoría por roles (`Writer`, `Penciller`, `Inker`, `Colorist`, `Letterer`, `CoverArtist`, `Editor`), `Translator`, `Genre` (con la etiqueta en el idioma del libro), `Tags`, `PageCount`, `LanguageISO`, `Manga` (`YesAndRightToLeft`, o `Yes` para manga, manhwa o manhua que se lee de izquierda a derecha) y `GTIN` (si el identificador es un ISBN);
   - en `Pages`, la portada, las dobles páginas, un `Bookmark` en el inicio de cada capítulo y el tamaño de cada página.
 
-  No se inventan autores, sinopsis ni géneros.
+  Lo que Koma no sabe no se inventa.
 - **Si el cómic ya traía un `ComicInfo.xml`:** se conserva tal cual, incluidos campos propios como los `ty:` y `mh:` de Mihon. Solo se actualizan esos campos, en el orden del esquema.
 - **Para no escribirlo:** `--no-comicinfo` (o `comicInfo: false` en `writeCbz`).
 

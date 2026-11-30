@@ -5,6 +5,7 @@ import { isSafePath } from './book.ts';
 import { contains } from './geometry.ts';
 import { ImportError, isJunk, markSpreads, parseBookmark, resolvePath, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
 import { probeImage } from './imagesize.ts';
+import { addCreator, AUTHOR, classify, htmlText, resolveAuthors } from './catalog.ts';
 import { canonicalLang } from './lang.ts';
 import type { ContentsEntry, LocalizedText, Manifest, Page, Panel, Shape, TextRegion, TranslationFile, TranslationRef, Unit } from './types.ts';
 
@@ -321,6 +322,15 @@ export async function importDivina(input: InputFile[], opts: ImportOptions = {})
   const unit: Unit | undefined = opts.unit ?? (position ? { type: layout === 'scrolled' ? 'episode' : 'issue', number: position } : undefined);
   const identifier = opts.id ?? str(md.identifier);
 
+  // Catálogo (D26): contribuidores de RWPM por rol, description y subject.
+  const creators: import('./types.ts').Creator[] = [];
+  const RWPM_ROLES: [string, string][] = [['author', AUTHOR], ['writer', 'story'], ['artist', 'art'], ['illustrator', 'art'], ['penciler', 'pencils'], ['inker', 'inks'], ['colorist', 'colors'], ['letterer', 'letters'], ['editor', 'editor'], ['contributor', 'other']];
+  for (const [field, role] of RWPM_ROLES) for (const n of names(md[field])) addCreator(creators, n, role, 'und');
+  resolveAuthors(creators);
+  const description = typeof md.description === 'string' ? htmlText(md.description) : '';
+  const subjects = arr(md.subject).flatMap((x) => (typeof x === 'string' ? [x] : isObj(x) ? Object.values(localized(x.name, 'und') ?? {}).slice(0, 1) : []));
+  const catalog = classify(subjects, imageLang ?? 'und');
+
   const pages = builds.map((b) => ({
     ...b.page,
     ...(b.panels.length ? { panels: b.panels } : {}),
@@ -331,6 +341,9 @@ export async function importDivina(input: InputFile[], opts: ImportOptions = {})
     ...(identifier ? { id: identifier } : {}),
     metadata: {
       ...(Object.keys(bookTitle).length ? { title: bookTitle } : {}),
+      ...(description ? { synopsis: { [imageLang ?? 'und']: description } } : {}),
+      ...(creators.length ? { creators } : {}),
+      ...catalog,
       ...(seriesTitle ? { series: { title: seriesTitle } } : {}),
       ...(unit ? { unit } : {}),
       readingDirection,

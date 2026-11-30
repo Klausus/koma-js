@@ -3,6 +3,7 @@
 import { contains } from './geometry.ts';
 import { ImportError, parseBookmark, resolvePath, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
 import { probeImage } from './imagesize.ts';
+import { addCreator, classify, mergeStoryAndArt, mergeTags } from './catalog.ts';
 import { canonicalLang } from './lang.ts';
 import type {
   ContentsEntry, LocalizedText, Manifest, Page, Panel, Shape, TextRegion, TranslationFile, TranslationRef, Unit,
@@ -252,11 +253,53 @@ export async function importAcbf(input: InputFile[], opts: ImportOptions = {}): 
     translators.set(lang, [...(translators.get(lang) ?? []), personName(a)]);
   }
 
+  // Catálogo (D26): autoría por actividad, sinopsis (annotation) por idioma, géneros y palabras clave.
+  const ACTIVITY: Record<string, string> = {
+    Writer: 'story', Adapter: 'story', Artist: 'art', Penciller: 'pencils', Inker: 'inks', Colorist: 'colors', Letterer: 'letters',
+    CoverArtist: 'cover', Editor: 'editor', 'Assistant Editor': 'editor', Photographer: 'other', Other: 'other',
+  };
+  const creators: import('./types.ts').Creator[] = [];
+  for (const a of childrenOf(book, 'author')) {
+    const act = a.attrs.activity ?? 'Writer';
+    if (act === 'Translator') continue; // va en la procedencia de la traducción
+    addCreator(creators, personName(a), ACTIVITY[act] ?? 'other', 'und');
+  }
+  mergeStoryAndArt(creators);
+  const synopsis: LocalizedText = {};
+  for (const an of childrenOf(book, 'annotation')) {
+    const t = childrenOf(an, 'p').map((p) => textOf(p).replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+    if (t) synopsis[canonicalLang(an.attrs.lang ?? imageLang ?? 'und')] = t;
+  }
+  const ACBF_GENRE: Record<string, string> = {
+    science_fiction: 'science-fiction', fantasy: 'fantasy', adventure: 'adventure', horror: 'horror', mystery: 'mystery', crime: 'crime',
+    military: 'war', real_life: 'slice-of-life', superhero: 'superhero', humor: 'comedy', western: 'western', sports: 'sports',
+    history: 'historical', biography: 'biography', education: 'non-fiction', romance: 'romance', 'non-fiction': 'non-fiction', other: 'other',
+  };
+  const genreSet = new Set<string>(), categorySet = new Set<string>(), freeGenres: string[] = [];
+  for (const g of childrenOf(book, 'genre')) {
+    const id = textOf(g).trim();
+    if (ACBF_GENRE[id]) genreSet.add(ACBF_GENRE[id]);
+    else if (id === 'manga') categorySet.add('manga');
+    else if (id) freeGenres.push(id.replace(/_/g, ' '));
+  }
+  let tags: import('./types.ts').LocalizedList | undefined = freeGenres.length ? { en: freeGenres } : undefined;
+  for (const k of childrenOf(book, 'keywords')) {
+    const c = classify(textOf(k).split(/[,;]/).map((x) => x.trim()).filter(Boolean), k.attrs.lang ?? imageLang ?? 'und');
+    for (const g of c.genres ?? []) genreSet.add(g);
+    for (const g of c.categories ?? []) categorySet.add(g);
+    tags = mergeTags(tags, c.tags);
+  }
+
   const manifest: Manifest = {
     koma: '0.1',
     ...(opts.id ? { id: opts.id } : {}),
     metadata: {
       ...(Object.keys(bookTitle).length ? { title: bookTitle } : {}),
+      ...(Object.keys(synopsis).length ? { synopsis } : {}),
+      ...(creators.length ? { creators } : {}),
+      ...(categorySet.size ? { categories: [...categorySet] } : {}),
+      ...(genreSet.size ? { genres: [...genreSet] } : {}),
+      ...(tags ? { tags } : {}),
       ...(seq?.attrs.title || opts.series ? { series: { title: { [seqLang]: opts.series ?? seq!.attrs.title } } } : {}),
       ...(unit ? { unit } : {}),
       readingDirection,

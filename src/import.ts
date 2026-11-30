@@ -1,8 +1,9 @@
 // Importador: imágenes de cómic o manga sin koma.json (carpeta, CBZ o CBR ya extraído) → manifiesto Koma.
 // Funciona en el navegador y en Node: recibe una lista de ficheros que se leen bajo demanda.
 import { isSafePath } from './book.ts';
-import { parseComicInfo, type ComicInfoPage } from './comicinfo.ts';
+import { parseComicInfo, type ComicInfo, type ComicInfoPage } from './comicinfo.ts';
 import { probeImage } from './imagesize.ts';
+import { addCreator, classify, mergeStoryAndArt, splitList } from './catalog.ts';
 import { canonicalLang } from './lang.ts';
 import type { ContentsEntry, LocalizedText, Manifest, Page, ReadingDirection, TranslationRef, Unit } from './types.ts';
 
@@ -93,6 +94,14 @@ export function markSpreads(pages: Page[]): void {
   if (!portrait.length || portrait.length < pages.length / 2) return;
   const normal = portrait[Math.floor(portrait.length / 2)];
   for (const p of pages) if (p.width > p.height && p.width / p.height >= 1.75 * normal) p.spread = true;
+}
+
+/** Autoría de un ComicInfo.xml: cada campo es una lista de nombres separados por comas. */
+export function comicInfoCreators(ci: ComicInfo, lang = 'und') {
+  const list: import('./types.ts').Creator[] = [];
+  const roles: [keyof ComicInfo, string][] = [['writer', 'story'], ['penciller', 'art'], ['inker', 'inks'], ['colorist', 'colors'], ['letterer', 'letters'], ['coverArtist', 'cover'], ['editor', 'editor']];
+  for (const [field, role] of roles) for (const name of splitList(ci[field] as string | undefined)) addCreator(list, name, role, lang);
+  return mergeStoryAndArt(list);
 }
 
 /** Basura que añaden los sistemas operativos al comprimir. */
@@ -204,11 +213,19 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
     });
   }
 
+  // Catálogo desde ComicInfo.xml (D26): autoría por roles, sinopsis, géneros y etiquetas.
+  const creators = ci ? comicInfoCreators(ci, key) : [];
+  const catalog = ci ? classify([...splitList(ci.genre), ...splitList(ci.tags)], key) : {};
+  if (ci?.manga === 'Yes' || ci?.manga === 'YesAndRightToLeft') catalog.categories = [...new Set(['manga', ...(catalog.categories ?? [])])];
+
   const manifest: Manifest = {
     koma: '0.1',
     ...(opts.id ? { id: opts.id } : {}),
     metadata: {
       ...(title ? { title: loc(title) } : {}),
+      ...(ci?.summary ? { synopsis: { [key]: ci.summary } } : {}),
+      ...(creators.length ? { creators } : {}),
+      ...catalog,
       ...(series || opts.seriesId ? { series: { ...(opts.seriesId ? { id: opts.seriesId } : {}), ...(series ? { title: loc(series) } : {}) } } : {}),
       ...(unit ? { unit } : {}),
       readingDirection,

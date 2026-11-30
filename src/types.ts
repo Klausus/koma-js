@@ -11,7 +11,13 @@ export type LocalizedText = Record<string, string>;
 export type ReadingDirection = 'ltr' | 'rtl';
 export type Layout = 'paged' | 'scrolled';
 
-export interface Series { id?: string; title?: LocalizedText }
+export interface Series { id?: string; title?: LocalizedText; synopsis?: LocalizedText }
+
+/** Mapa idioma → lista de textos (etiquetas libres). */
+export type LocalizedList = Record<string, string[]>;
+
+/** Una persona en la autoría: nombre por idioma o escritura, y roles (spec/data/vocabulary-0.1.json). */
+export interface Creator { name: LocalizedText; roles: string[] }
 
 export interface Unit {
   /** volume, chapter, issue, episode, season, oneshot, special o un valor propio x-… */
@@ -27,6 +33,15 @@ export interface Metadata {
   unit?: Unit;
   readingDirection?: ReadingDirection;
   layout?: Layout;
+  /** Sinopsis de esta publicación. */
+  synopsis?: LocalizedText;
+  creators?: Creator[];
+  /** Tipo de obra: manga, manhwa, european, webtoon, 4koma… */
+  categories?: string[];
+  /** Géneros del vocabulario común (o x-…). */
+  genres?: string[];
+  /** Etiquetas libres por idioma. */
+  tags?: LocalizedList;
 }
 
 export interface ContentsEntry {
@@ -34,6 +49,7 @@ export interface ContentsEntry {
   type: string;
   number?: string;
   title?: LocalizedText;
+  synopsis?: LocalizedText;
   start: string;
   end: string;
 }
@@ -106,5 +122,8 @@ export interface TranslationFile {
   title?: string;
   seriesTitle?: string;
   contents?: Record<string, string>;
+  synopsis?: string;
+  seriesSynopsis?: string;
+  contentsSynopsis?: Record<string, string>;
   texts: Record<string, string>;
 }

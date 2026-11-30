@@ -11,6 +11,6 @@ if (!existsSync(new URL('spec/data/', SPEC))) {
   process.exit(1);
 }
 mkdirSync(OUT, { recursive: true });
-for (const f of ['lang-aliases-0.1.json', 'lang-fallback-0.1.json']) copyFileSync(new URL(`spec/data/${f}`, SPEC), new URL(f, OUT));
+for (const f of ['lang-aliases-0.1.json', 'lang-fallback-0.1.json', 'vocabulary-0.1.json']) copyFileSync(new URL(`spec/data/${f}`, SPEC), new URL(f, OUT));
 const commit = execFileSync('git', ['-C', new URL('.', SPEC).pathname, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 writeFileSync(new URL('spec-version.json', OUT), JSON.stringify({ spec: '0.1', commit }, null, 2) + '\n');

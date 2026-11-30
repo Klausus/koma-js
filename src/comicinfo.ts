@@ -1,4 +1,4 @@
-// Lectura mínima de ComicInfo.xml: solo los campos que Koma usa como respaldo (spec §4.2).
+// Lectura de ComicInfo.xml: los campos que Koma usa (spec §4.2), incluido el catálogo (D26).
 
 export interface ComicInfo {
   title?: string;
@@ -8,6 +8,17 @@ export interface ComicInfo {
   /** Yes, No, YesAndRightToLeft… */
   manga?: string;
   languageISO?: string;
+  summary?: string;
+  writer?: string;
+  penciller?: string;
+  inker?: string;
+  colorist?: string;
+  letterer?: string;
+  coverArtist?: string;
+  editor?: string;
+  translator?: string;
+  genre?: string;
+  tags?: string;
   /** Elementos <Page> de <Pages> (ComicInfo 2.0). */
   pages: ComicInfoPage[];
 }
@@ -40,6 +51,17 @@ export function parseComicInfo(xml: string): ComicInfo {
     volume: tag('Volume'),
     manga: tag('Manga'),
     languageISO: tag('LanguageISO'),
+    summary: tag('Summary'),
+    writer: tag('Writer'),
+    penciller: tag('Penciller'),
+    inker: tag('Inker'),
+    colorist: tag('Colorist'),
+    letterer: tag('Letterer'),
+    coverArtist: tag('CoverArtist'),
+    editor: tag('Editor'),
+    translator: tag('Translator'),
+    genre: tag('Genre'),
+    tags: tag('Tags'),
     pages: [...xml.matchAll(/<Page\b([^>]*?)\/?>/gi)].flatMap((m) => {
       const attr = (name: string) => {
         const a = m[1].match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, 'i')) ?? m[1].match(new RegExp(`\\b${name}\\s*=\\s*'([^']*)'`, 'i'));

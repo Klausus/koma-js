@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { importPath, importWebtoonPath, openKomaFile, transformPath, writeCbzFile, type PathImport } from './node.ts';
+import { CATEGORIES, GENRES, labelOf, ROLES } from './catalog.ts';
 import type { ImageFormat, ImageTransform, TransformStats } from './transform.ts';
 import type { Unit } from './types.ts';
 
@@ -122,6 +123,18 @@ async function info(file: string) {
     console.log(`  Tipo:        ${data.koma ? `Koma ${data.koma}` : 'CBZ normal (sin datos Koma)'}`);
     if (data.title) console.log(`  Título:      ${data.title}`);
     if (data.unit) console.log(`  Unidad:      ${data.unit.type}${data.unit.number ? ` ${data.unit.number}` : ''}`);
+    const md = book.metadata;
+    const first = (t?: Record<string, string>) => (t ? Object.values(t)[0] : undefined);
+    if (md.creators.length) console.log(`  Autoría:     ${md.creators.map((c) => `${[...new Set(Object.values(c.name))].join(' / ')} (${c.roles.map((r) => labelOf(ROLES, r, 'es').toLowerCase()).join(', ')})`).join('; ')}`);
+    if (md.categories.length) console.log(`  Categoría:   ${md.categories.map((c) => labelOf(CATEGORIES, c, 'es')).join(', ')}`);
+    if (md.genres.length) console.log(`  Géneros:     ${md.genres.map((g) => labelOf(GENRES, g, 'es')).join(', ')}`);
+    if (md.tags) console.log(`  Etiquetas:   ${[...new Set(Object.values(md.tags).flat())].join(', ')}`);
+    // Sinopsis de la traducción elegida, o en su idioma, o la primera que haya.
+    const chosenFile = chosen ? await book.translation(chosen) : undefined;
+    const chosenLang = chosen ? book.translations.find((t) => t.id === chosen)?.lang : undefined;
+    const inLang = (t?: Record<string, string>) => (t && chosenLang ? t[chosenLang] ?? t[chosenLang.split('-')[0]] : undefined);
+    const syn = chosenFile?.synopsis ?? inLang(md.synopsis) ?? first(md.synopsis) ?? chosenFile?.seriesSynopsis ?? inLang(md.seriesSynopsis) ?? first(md.seriesSynopsis);
+    if (syn) console.log(`  Sinopsis:    ${syn.length > 160 ? `${syn.slice(0, 157)}…` : syn}`);
     console.log(`  Lectura:     ${data.readingDirection === 'rtl' ? 'derecha a izquierda' : 'izquierda a derecha'}, ${data.layout === 'scrolled' ? 'tira vertical' : 'por páginas'}`);
     console.log(`  Contenido:   ${data.pages} páginas, ${data.panels} viñetas, ${data.texts} regiones de texto`);
     if (data.contents.length) console.log(`  Índice:      ${data.contents.map((c) => `${c.type}${c.number ? ' ' + c.number : ''}`).join(', ')}`);

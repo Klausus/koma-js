@@ -7,6 +7,7 @@ import { unzlibSync, zlibSync } from 'fflate';
 import { pngFile } from './png.ts';
 import { ImportError, markSpreads, parseBookmark, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
 import { imageInfo } from './imagesize.ts';
+import { addCreator, AUTHOR, classify, resolveAuthors, splitList } from './catalog.ts';
 import { canonicalLang } from './lang.ts';
 import {
   coverage, dictOf, filtersOf, applyFilters, imageBox, isName, isStream, outlineTargets, pageContent, pdfText,
@@ -305,11 +306,18 @@ export async function importPdf(src: RandomAccessSource, opts: PdfImportOptions 
   });
 
   const translations: TranslationRef[] | undefined = opts.lang ? [{ id: lang, lang, lettering: 'image' }] : undefined;
+  // Catálogo (D26): /Author (uno o varios, separados por comas o punto y coma) y /Keywords.
+  const creators: import('./types.ts').Creator[] = [];
+  for (const n of splitList(pdfText(await doc.get(info?.Author ?? null)))) addCreator(creators, n, AUTHOR, 'und');
+  resolveAuthors(creators);
+  const keywords = classify(splitList(pdfText(await doc.get(info?.Keywords ?? null))), lang);
   const manifest: Manifest = {
     koma: '0.1',
     ...(opts.id ? { id: opts.id } : {}),
     metadata: {
       ...(title ? { title: { [lang]: title } } : {}),
+      ...(creators.length ? { creators } : {}),
+      ...keywords,
       ...(opts.series || opts.seriesId ? { series: { ...(opts.seriesId ? { id: opts.seriesId } : {}), ...(opts.series ? { title: { [lang]: opts.series } } : {}) } } : {}),
       ...(opts.unit ? { unit: opts.unit } : {}),
       readingDirection,

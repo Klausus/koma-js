@@ -1,8 +1,9 @@
 // Generación de ComicInfo.xml coherente con koma.json, para que los lectores de CBZ que no conocen
 // Koma (Mihon, Komga, Kavita, KOReader...) muestren serie, título, número, portada y capítulos.
-// Solo se escribe lo que Koma sabe; no se inventan autores, sinopsis ni géneros. Si el cómic ya traía
+// Solo se escribe lo que Koma sabe (incluido el catálogo de D26: autoría, sinopsis, géneros, etiquetas). Si el cómic ya traía
 // un ComicInfo.xml, se conserva tal cual (incluidos campos propios como los ty: o mh: de Mihon) y solo
 // se actualizan esos campos, editando el texto: nada más cambia.
+import { GENRES, labelOf } from './catalog.ts';
 import type { Manifest, TranslationFile } from './types.ts';
 
 /** Orden de los elementos en el esquema de ComicInfo (v2.0 y v2.1): es una xs:sequence. */
@@ -45,16 +46,43 @@ export function comicInfoFields(m: Manifest, translations: TranslationFile[] = [
     return `    <Page ${a.join(' ')} />`;
   }).join('\n');
 
+  // Autoría por roles (D26 → campos de ComicInfo).
+  const ROLE_FIELDS: Record<string, string[]> = {
+    'story-and-art': ['Writer', 'Penciller'], story: ['Writer'], 'original-work': ['Writer'], art: ['Penciller'], pencils: ['Penciller'],
+    inks: ['Inker'], colors: ['Colorist'], letters: ['Letterer'], cover: ['CoverArtist'], editor: ['Editor'],
+  };
+  const people: Record<string, string[]> = {};
+  for (const c of m.metadata?.creators ?? []) {
+    const name = pick(c.name);
+    if (!name) continue;
+    for (const r of c.roles) for (const f of ROLE_FIELDS[r] ?? []) if (!(people[f] ??= []).includes(name)) people[f].push(name);
+  }
+  const list = (f: string) => (people[f]?.length ? people[f].join(', ') : undefined);
+  const labelLang = lang ?? 'en';
+  const genres = (m.metadata?.genres ?? []).map((g) => labelOf(GENRES, g, labelLang));
+  const tags = m.metadata?.tags ? (lang && m.metadata.tags[lang]) || Object.values(m.metadata.tags)[0] : undefined;
+  const mangaLike = (m.metadata?.categories ?? []).some((c) => ['manga', 'manhwa', 'manhua', '4koma'].includes(c));
+
   return {
     fields: {
       Title: pick(m.metadata?.title),
       Series: pick(m.metadata?.series?.title),
       Number: isNumbered ? unit.number : undefined,
       Volume: unit?.type === 'volume' ? unit.number : isNumbered ? unit.volume : undefined,
+      Summary: pick(m.metadata?.synopsis) ?? pick(m.metadata?.series?.synopsis),
+      Writer: list('Writer'),
+      Penciller: list('Penciller'),
+      Inker: list('Inker'),
+      Colorist: list('Colorist'),
+      Letterer: list('Letterer'),
+      CoverArtist: list('CoverArtist'),
+      Editor: list('Editor'),
       Translator: translator,
+      Genre: genres.length ? genres.join(', ') : undefined,
+      Tags: tags?.length ? tags.join(', ') : undefined,
       PageCount: String(m.pages.length),
       LanguageISO: lang,
-      Manga: rtl ? 'YesAndRightToLeft' : undefined,
+      Manga: rtl ? 'YesAndRightToLeft' : mangaLike ? 'Yes' : undefined,
       GTIN: isbn && /^\d{9}[\dX]$|^\d{13}$/i.test(isbn) ? isbn : undefined,
     },
     pages,

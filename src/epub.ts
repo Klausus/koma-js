@@ -5,8 +5,9 @@
 import { isSafePath } from './book.ts';
 import { ImportError, markSpreads, parseBookmark, resolvePath, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
 import { probeImage } from './imagesize.ts';
+import { addCreator, AUTHOR, classify, htmlText, resolveAuthors } from './catalog.ts';
 import { canonicalLang } from './lang.ts';
-import type { ContentsEntry, LocalizedText, Manifest, Page, TranslationRef, Unit } from './types.ts';
+import type { ContentsEntry, Creator, LocalizedText, Manifest, Page, TranslationRef, Unit } from './types.ts';
 import { child, childrenOf, parseXml, textOf, type XmlElement } from './xml.ts';
 
 const PAGE_IMAGE = /\.(jpe?g|png|webp|gif)$/i;
@@ -224,12 +225,28 @@ export async function importEpub(input: InputFile[], opts: ImportOptions = {}): 
   const num = position && Number.isFinite(Number(position)) ? String(Number(position)) : undefined;
   const unit: Unit | undefined = opts.unit ?? (num ? { type: 'volume', number: num } : undefined);
   const titleMap: LocalizedText | undefined = title ? { [key]: title } : undefined;
+  // Catálogo (D26): dc:creator con su rol MARC (opf:role en EPUB 2, meta refines en EPUB 3), dc:description y dc:subject.
+  const MARC: Record<string, string> = { aut: AUTHOR, art: 'art', ill: 'art', edt: 'editor', clr: 'colors', cov: 'cover', ctb: 'other', ant: 'original-work', aus: 'story', aui: 'other' };
+  const creators: Creator[] = [];
+  for (const c of childrenOf(metadata, 'creator')) {
+    const id = attr(c, 'id');
+    const refined = id ? textOf(metas.find((mm) => attr(mm, 'refines') === `#${id}` && attr(mm, 'property') === 'role')).trim() : '';
+    const code = (attr(c, 'role') || refined || 'aut').toLowerCase();
+    if (code === 'trl' || code === 'pbl' || code === 'bkp') continue; // traductor (va en la traducción), editorial, productor
+    addCreator(creators, textOf(c), MARC[code] ?? 'other', 'und');
+  }
+  resolveAuthors(creators);
+  const description = htmlText(textOf(child(metadata, 'description')));
+  const catalog = classify(childrenOf(metadata, 'subject').map((x) => textOf(x).trim()).filter(Boolean), key);
   const translations: TranslationRef[] | undefined = lang ? [{ id: lang, lang, lettering: 'image' }] : undefined;
   const manifest: Manifest = {
     koma: '0.1',
     ...(opts.id ? { id: opts.id } : {}),
     metadata: {
       ...(titleMap ? { title: titleMap } : {}),
+      ...(description ? { synopsis: { [key]: description } } : {}),
+      ...(creators.length ? { creators } : {}),
+      ...catalog,
       ...(seriesName || opts.seriesId ? { series: { ...(opts.seriesId ? { id: opts.seriesId } : {}), ...(seriesName ? { title: { [key]: seriesName } } : {}) } } : {}),
       ...(unit ? { unit } : {}),
       readingDirection,
