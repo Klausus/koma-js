@@ -23,6 +23,7 @@ import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
          Si la entrada contiene un libro ACBF (.acbf) o una publicación Divina
          (manifest.json, .divina), se importan sus viñetas, textos e idiomas. Con un
          .mokuro (o un volumen con su .mokuro al lado), las regiones y el texto del OCR.
+         Con un JSON de PanelReader junto al cómic (<nombre>.json), sus viñetas.
            -o, --output <f>     CBZ de salida. Por defecto: <carpeta>.cbz, <nombre>.cbz
                                 para un CBR, PDF o .divina, o <nombre>.koma.cbz para un CBZ
                                 o un .mokuro
@@ -145,7 +146,8 @@ async function doImport(input: string) {
     ? abs.replace(/\.cbz$/i, '.koma.cbz')
     : /\.mokuro$/i.test(abs) ? abs.replace(/\.mokuro$/i, '.koma.cbz')
     : /\.(cbr|rar|divina|pdf)$/i.test(abs) ? abs.replace(/\.(cbr|rar|divina|pdf)$/i, '.cbz')
-    : /(^|[\\/])manifest\.json$/i.test(abs) ? `${dirname(abs)}.cbz` : join(dirname(abs), `${basename(abs)}.cbz`);
+    : /(^|[\\/])manifest\.json$/i.test(abs) ? `${dirname(abs)}.cbz`
+    : /\.json$/i.test(abs) ? abs.replace(/\.json$/i, '.koma.cbz') : join(dirname(abs), `${basename(abs)}.cbz`);
   const out = resolve(String(flag('-o', '--output') ?? defaultOut));
   if (out === abs) throw new Error('El CBZ de salida no puede ser el mismo que la entrada.');
   if (/\.mokuro$/i.test(abs) && ['.cbz', '.zip'].some((e) => out === abs.replace(/\.mokuro$/i, e))) throw new Error('El CBZ de salida no puede ser el volumen de Mokuro que se está leyendo.');

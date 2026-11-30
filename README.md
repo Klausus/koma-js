@@ -108,6 +108,16 @@ Lo que Koma 0.1 todavía no recoge (marcado dentro del texto, notas, saltos, tra
 
 Si el orden natural de los nombres no es el de lectura, las páginas se renombran. Lo que Koma 0.1 no recoge (descripciones de accesibilidad, textos sin posición, audio, imágenes alternativas, transiciones) se avisa. Con el ejemplo de cómic accesible de Readium (*Pepper&Carrot*, 8 páginas, 29 viñetas) el resultado valida sin errores ni avisos.
 
+### PanelReader
+
+[PanelReader](https://github.com/Kaito0/panelreader.koplugin) es un plugin de KOReader que lee las viñetas de un JSON junto al cómic (`<nombre>.json`). Sus scripts lo generan con Kumiko, YOLO o Magi, y guarda rectángulos de 0 a 1 por página y el sentido de lectura.
+
+Si un CBZ, CBR o carpeta tiene ese JSON al lado (o en `panel_result/`), `koma import` lo usa. También se puede pasar el propio JSON: `koma import "Tomo 1.json"`.
+
+- Se leen todas las variantes que entiende el plugin: lista de páginas, diccionario por nombre o número, `panels` suelto e índice de capítulos con un JSON por capítulo. Los capítulos pasan al índice de Koma.
+- Cada página del JSON se asocia por el nombre de su imagen y, si no lo trae, por número (en orden natural, como KOReader).
+- El orden de las viñetas del JSON es el orden de lectura.
+
 ### Imágenes: formato, calidad y tamaño (opcional)
 
 Por defecto, `koma import` copia las imágenes tal cual, sin recomprimir. Si se quiere un CBZ para un dispositivo concreto, se puede forzar el formato, la calidad y el tamaño. Se hace con un preset o a mano, y lo puesto a mano modifica el preset:
@@ -231,6 +241,7 @@ Mi tomo.cbz
 | `importAcbf(files)`, `parseXml` | Importador de ACBF y lector de XML mínimo (universales). |
 | `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |
 | `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |
+| `importPanelReader(files, json, { loadJson })` | Importador del JSON de viñetas de PanelReader (universal). |
 | `importPdf(source, { render, convert })` | Importador de PDF de páginas-imagen (universal; el renderizado lo aporta quien llama). |
 | `transformImages(result, opts)`, `PRESETS`, `resizeArea` | Transformación opcional de las imágenes (universal; los codificadores los aporta quien llama). En Node: `transformPath`, `nodeEncoder`. |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |

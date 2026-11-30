@@ -32,6 +32,8 @@ export type { DivinaImportResult } from './divina.ts';
 export { importMokuro, isMokuro, volumeUnit } from './mokuro.ts';
 export type { MokuroImportResult } from './mokuro.ts';
 export { importPdf } from './pdfimport.ts';
+export { importPanelReader, isPanelReaderJson } from './panelreader.ts';
+export type { PanelReaderOptions } from './panelreader.ts';
 export { PRESETS, PRESET_ALIASES, resolveTransform, resizeArea, targetSize, transformImages } from './transform.ts';
 export type { Encoder, ImageFormat, ImageTransform, Preset, TransformOptions, TransformResult, TransformStats } from './transform.ts';
 export { encodePng } from './png.ts';

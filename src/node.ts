@@ -20,6 +20,7 @@ import { importWebtoon, type WebtoonOptions } from './webtoon.ts';
 import { importAcbf } from './acbf.ts';
 import { findDivinaManifest, importDivina } from './divina.ts';
 import { importMokuro } from './mokuro.ts';
+import { importPanelReader, isPanelReaderJson } from './panelreader.ts';
 import { importPdf } from './pdfimport.ts';
 import { encodePng } from './png.ts';
 import { transformImages, type Encoder, type ImageFormat, type TransformOptions, type TransformResult } from './transform.ts';
@@ -167,7 +168,8 @@ async function withInput(path: string, fn: (files: InputFile[]) => Promise<Impor
  * Importa una carpeta de imágenes, un CBZ o un CBR sin koma.json (cómic o manga, por páginas).
  * Si contiene un libro ACBF (.acbf) o una publicación Divina (manifest.json), o la ruta es un .acbf,
  * un .divina o un manifest.json, se importa con sus viñetas y textos. Si es un .mokuro, o un volumen
- * con su .mokuro al lado, se importan las regiones de texto y la transcripción de Mokuro.
+ * con su .mokuro al lado, se importan las regiones de texto y la transcripción de Mokuro. Si tiene un
+ * JSON de PanelReader al lado (<nombre>.json), se importan sus viñetas.
  */
 export async function importPath(path: string, opts: ImportOptions = {}): Promise<PathImport> {
   if (/\.acbf$/i.test(path)) {
@@ -200,6 +202,18 @@ export async function importPath(path: string, opts: ImportOptions = {}): Promis
     const data = JSON.parse(await readFile(mokuro.file, 'utf8'));
     return withInput(mokuro.volume, (files) => importMokuro(files, data, opts));
   }
+  // PanelReader: <libro>.json junto al CBZ/CBR/carpeta (o el propio JSON).
+  const pr = await findPanelReaderPair(path);
+  if (pr) {
+    const data = JSON.parse(await readFile(pr.file, 'utf8'));
+    const dir = dirname(pr.file);
+    const loadJson = async (name: string) => {
+      const full = join(dir, name);
+      if (relative(dir, full).startsWith('..')) throw new Error('Ruta fuera de la carpeta del JSON.');
+      return JSON.parse(await readFile(full, 'utf8'));
+    };
+    return withInput(pr.book, (files) => importPanelReader(files, data, { ...opts, loadJson }));
+  }
   // manifest.json de Divina suelto: se importa su carpeta.
   if (/(^|[\\/])manifest\.json$/i.test(path)) path = dirname(path);
   return withInput(path, async (files) => {
@@ -207,6 +221,28 @@ export async function importPath(path: string, opts: ImportOptions = {}): Promis
     if (await findDivinaManifest(files)) return importDivina(files, opts);
     return importImages(files, opts);
   });
+}
+
+/**
+ * PanelReader: si `path` es un cómic (CBZ, CBR, ZIP o carpeta) con `<nombre>.json` de PanelReader al
+ * lado (o en `panel_result/`, donde lo dejan sus scripts), o el propio JSON con el cómic al lado.
+ */
+export async function findPanelReaderPair(path: string): Promise<{ file: string; book: string } | undefined> {
+  const exists = async (p: string) => { try { await stat(p); return true; } catch { return false; } };
+  const isPr = async (p: string) => { try { return isPanelReaderJson(JSON.parse(await readFile(p, 'utf8'))); } catch { return false; } };
+  const trimmed = path.replace(/[\\/]+$/, '');
+  if (/\.json$/i.test(trimmed)) {
+    if (/(^|[\\/])manifest\.json$/i.test(trimmed) || /\.koma(\.[^./\\]+)?\.json$/i.test(trimmed) || !(await isPr(trimmed))) return undefined;
+    const stem = trimmed.slice(0, -'.json'.length);
+    const roots = [stem, join(dirname(dirname(trimmed)), basename(stem))]; // junto al JSON, o un nivel arriba si está en panel_result/
+    for (const r of roots) for (const ext of ['.cbz', '.cbr', '.zip', '.rar', '']) if (await exists(r + ext)) return { file: trimmed, book: r + ext };
+    throw new ImportError(`No se encuentra el cómic de «${basename(trimmed)}»: falta «${basename(stem)}.cbz» (o .cbr, o la carpeta) a su lado.`);
+  }
+  const stem = trimmed.replace(/\.(cbz|cbr|zip|rar)$/i, '');
+  for (const file of [`${stem}.json`, join(dirname(stem), 'panel_result', `${basename(stem)}.json`)]) {
+    if (await exists(file) && await isPr(file)) return { file, book: trimmed };
+  }
+  return undefined;
 }
 
 /** Si `path` es un .mokuro o un volumen con su .mokuro al lado, devuelve ambos. */
