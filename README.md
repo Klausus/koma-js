@@ -279,6 +279,7 @@ Mi tomo.cbz
 | `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |
 | `importPanelReader(files, json, { loadJson })` | Importador del JSON de viñetas de PanelReader (universal). |
 | `importEpub(files)` | Importador de EPUB de cómic (universal). |
+| `detectPanels(pixels, readingDirection)`, `orderPanels` | Viñetas de una página (rectángulos o polígonos) en orden de lectura (universal). |
 | `buildComicInfo(manifest, translations, existing?)` | ComicInfo.xml coherente con koma.json (lo usa `writeCbz`). |
 | `importPdf(source, { render, convert })` | Importador de PDF de páginas-imagen (universal; el renderizado lo aporta quien llama). |
 | `transformImages(result, opts)`, `PRESETS`, `resizeArea` | Transformación opcional de las imágenes (universal; los codificadores los aporta quien llama). En Node: `transformPath`, `nodeEncoder`. |
