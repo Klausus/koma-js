@@ -144,6 +144,9 @@ test('marcadores de ComicInfo.xml: reconoce capítulos, episodios y extras', () 
     ['Extra: entrevista', { type: 'extra' }],
     ['Portada', { type: 'cover' }],
     ['Prólogo', { type: 'other' }],
+    ['Capítulo 01', { type: 'chapter', number: '1' }],
+    ['Chapter 012.50', { type: 'chapter', number: '12.5' }],
+    ['第013話', { type: 'chapter', number: '13' }],
   ];
   for (const [text, expected] of cases) assert.deepEqual(parseBookmark(text), expected, text);
 });

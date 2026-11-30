@@ -23,7 +23,10 @@ export interface DetectionOptions {
   minPanel: number;
 }
 
-const DEFAULT_DETECTION: DetectionOptions = { tolerance: 24, uniformity: 0.985, minGap: 0.01, minPanel: 0.04 };
+// uniformity 0.998: un hueco no puede tener casi ningún píxel distinto del fondo (~1 de cada 500),
+// para que el contorno fino de un bocadillo blanco sobre fondo blanco cuente como contenido.
+// minGap 0.02: une las líneas de un mismo texto y sigue separando viñetas (huecos típicos > 2,5 %).
+const DEFAULT_DETECTION: DetectionOptions = { tolerance: 24, uniformity: 0.998, minGap: 0.02, minPanel: 0.04 };
 
 /** Viñeta detectada en coordenadas de la tira (unidades del ancho del primer tramo). */
 export interface StripPanel { top: number; bottom: number; x0: number; x1: number }
@@ -32,73 +35,126 @@ const near = (d: Uint8Array, i: number, r: number, g: number, b: number, tol: nu
   Math.abs(d[i] - r) <= tol && Math.abs(d[i + 1] - g) <= tol && Math.abs(d[i + 2] - b) <= tol;
 
 /**
- * Detecta viñetas en una tira formada por tramos pegados (escalados al ancho del primero).
- * Devuelve sus límites en coordenadas de la tira y la posición donde empieza cada tramo.
+ * Detector de viñetas en streaming: recibe los tramos de uno en uno (escalados al ancho del primero)
+ * y solo guarda el estado del bloque en curso, así que la memoria no depende de la longitud de la tira.
  */
-export function detectStripPanels(slices: Pixels[], opts: Partial<DetectionOptions> = {}): { panels: StripPanel[]; starts: number[]; heights: number[] } {
-  const o = { ...DEFAULT_DETECTION, ...opts };
-  const W = slices[0]?.width ?? 1;
-  const starts: number[] = [];
-  const heights: number[] = [];
-  // Filas de toda la tira: posición, si es hueco y su color.
-  const rows: { y: number; h: number; slice: number; row: number; gap: boolean; color: [number, number, number] }[] = [];
-  let acc = 0;
-  slices.forEach((s, k) => {
-    const scale = W / s.width;
-    starts.push(acc);
-    heights.push(s.height * scale);
+export class StripDetector {
+  private readonly o: DetectionOptions;
+  private W = 0;
+  private acc = 0;
+  readonly starts: number[] = [];
+  readonly heights: number[] = [];
+  readonly panels: StripPanel[] = [];
+  /** Bloque de contenido en curso. */
+  private block: { top: number; bottom: number; x0: number; x1: number } | null = null;
+  private gapRun = 0;
+  private bg: [number, number, number] | null = null;
+
+  constructor(opts: Partial<DetectionOptions> = {}) {
+    this.o = { ...DEFAULT_DETECTION, ...opts };
+  }
+
+  addSlice(s: Pixels): void {
+    if (!this.W) this.W = s.width;
+    const scale = this.W / s.width;
+    this.starts.push(this.acc);
+    this.heights.push(s.height * scale);
     const step = Math.max(1, Math.floor(s.width / 400));
+    const boundsStep = Math.max(1, Math.round(2 / scale)); // una fila de cada ~2 unidades de la tira
+    const minGap = this.o.minGap * this.W;
+    // Primera pasada: filas uniformes y su color. Un hueco es una fila uniforme del color de fondo
+    // de la tira (blanco, negro o el color uniforme más frecuente del tramo); una franja lisa de otro
+    // color (el fondo azul de una viñeta) es contenido.
+    const uniform = new Uint8Array(s.height);
+    const counts = new Map<number, { n: number; c: [number, number, number] }>();
     for (let y = 0; y < s.height; y++) {
       const base = y * s.width * 4;
       const r = s.data[base], g = s.data[base + 1], b = s.data[base + 2];
       let same = 0, total = 0;
       for (let x = 0; x < s.width; x += step) {
         total++;
-        if (near(s.data, base + x * 4, r, g, b, o.tolerance)) same++;
+        if (near(s.data, base + x * 4, r, g, b, this.o.tolerance)) same++;
       }
-      rows.push({ y: acc + y * scale, h: scale, slice: k, row: y, gap: same / total >= o.uniformity, color: [r, g, b] });
+      if (same / total >= this.o.uniformity) {
+        uniform[y] = 1;
+        const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+        const e = counts.get(key);
+        if (e) e.n++; else counts.set(key, { n: 1, c: [r, g, b] });
+      }
     }
-    acc += s.height * scale;
-  });
+    const dominant = [...counts.values()].sort((a, b) => b.n - a.n)[0]?.c;
+    const tol = this.o.tolerance;
+    const isBackground = (r: number, g: number, b: number) =>
+      (r >= 255 - tol && g >= 255 - tol && b >= 255 - tol) || (r <= tol && g <= tol && b <= tol) ||
+      (!!dominant && Math.abs(r - dominant[0]) <= tol && Math.abs(g - dominant[1]) <= tol && Math.abs(b - dominant[2]) <= tol);
 
-  // Bloques de contenido separados por huecos de altura suficiente.
-  const minGap = o.minGap * W, minPanel = o.minPanel * W;
-  const blocks: { from: number; to: number }[] = [];
-  let start = -1, gapRun = 0, lastContent = -1;
-  for (let i = 0; i < rows.length; i++) {
-    if (!rows[i].gap) {
-      if (start < 0) start = i;
-      lastContent = i;
-      gapRun = 0;
-    } else if (start >= 0) {
-      gapRun += rows[i].h;
-      if (gapRun >= minGap) { blocks.push({ from: start, to: lastContent }); start = -1; gapRun = 0; }
+    for (let y = 0; y < s.height; y++) {
+      const base = y * s.width * 4;
+      const r = s.data[base], g = s.data[base + 1], b = s.data[base + 2];
+      const top = this.acc + y * scale;
+      if (uniform[y] && isBackground(r, g, b)) {
+        // Hueco: cierra el bloque si el hueco ya es lo bastante alto.
+        if (this.block) {
+          this.gapRun += scale;
+          if (this.gapRun >= minGap) this.closeBlock();
+        }
+        this.bg = [r, g, b];
+        continue;
+      }
+      if (!this.block) this.block = { top, bottom: top + scale, x0: 1, x1: 0 };
+      this.block.bottom = top + scale;
+      this.gapRun = 0;
+      if (y % boundsStep === 0) {
+        // Bordes izquierdo y derecho: lo que se distingue del color del hueco anterior.
+        const [br, bgc, bb] = this.bg ?? [r, g, b];
+        let left = -1, right = -1;
+        for (let x = 0; x < s.width; x++) if (!near(s.data, base + x * 4, br, bgc, bb, this.o.tolerance)) { left = x; break; }
+        if (left >= 0) {
+          for (let x = s.width - 1; x >= left; x--) if (!near(s.data, base + x * 4, br, bgc, bb, this.o.tolerance)) { right = x + 1; break; }
+          this.block.x0 = Math.min(this.block.x0, left / s.width);
+          this.block.x1 = Math.max(this.block.x1, right / s.width);
+        }
+      }
     }
+    this.acc += s.height * scale;
   }
-  if (start >= 0) blocks.push({ from: start, to: lastContent });
 
-  const panels: StripPanel[] = [];
-  for (const { from, to } of blocks) {
-    const top = rows[from].y, bottom = rows[to].y + rows[to].h;
-    if (bottom - top < minPanel) continue;
-    // Color de fondo: el del hueco anterior (o posterior); si no hay, el de la esquina.
-    const ref = rows[from - 1]?.gap ? rows[from - 1] : rows[to + 1]?.gap ? rows[to + 1] : rows[from];
-    const [r, g, b] = ref.color;
-    let x0 = 1, x1 = 0;
-    const rowStep = Math.max(1, Math.floor((to - from) / 200));
-    for (let i = from; i <= to; i += rowStep) {
-      const s = slices[rows[i].slice];
-      const base = rows[i].row * s.width * 4;
-      let left = -1, right = -1;
-      for (let x = 0; x < s.width; x++) if (!near(s.data, base + x * 4, r, g, b, o.tolerance)) { left = x; break; }
-      if (left < 0) continue;
-      for (let x = s.width - 1; x >= left; x--) if (!near(s.data, base + x * 4, r, g, b, o.tolerance)) { right = x + 1; break; }
-      x0 = Math.min(x0, left / s.width);
-      x1 = Math.max(x1, right / s.width);
-    }
-    if (x1 > x0) panels.push({ top, bottom, x0, x1 });
+  private closeBlock() {
+    const b = this.block!;
+    this.block = null;
+    this.gapRun = 0;
+    if (b.x1 > b.x0) this.blocks.push({ ...b });
   }
-  return { panels, starts, heights };
+
+  /** Bloques de contenido en bruto (solo cuatro números cada uno), antes de unir y filtrar. */
+  private readonly blocks: StripPanel[] = [];
+
+  finish(): { panels: StripPanel[]; starts: number[]; heights: number[] } {
+    if (this.block) this.closeBlock();
+    // Las líneas de un mismo texto (cartelas, onomatopeyas) son bloques pequeños, muy cercanos y
+    // alineados: se unen. Las viñetas grandes no se tocan.
+    const W = this.W, small = (p: StripPanel) => p.bottom - p.top < 2 * this.o.minPanel * W;
+    const merged: StripPanel[] = [];
+    for (const b of this.blocks) {
+      const prev = merged.at(-1);
+      if (prev && small(prev) && small(b) && b.top - prev.bottom < 3 * this.o.minGap * W && b.x0 < prev.x1 && prev.x0 < b.x1) {
+        prev.bottom = b.bottom;
+        prev.x0 = Math.min(prev.x0, b.x0);
+        prev.x1 = Math.max(prev.x1, b.x1);
+      } else {
+        merged.push({ ...b });
+      }
+    }
+    this.panels.push(...merged.filter((p) => p.bottom - p.top >= this.o.minPanel * W));
+    return { panels: this.panels, starts: this.starts, heights: this.heights };
+  }
+}
+
+/** Detecta viñetas en una tira ya decodificada (atajo de StripDetector). */
+export function detectStripPanels(slices: Pixels[], opts: Partial<DetectionOptions> = {}): { panels: StripPanel[]; starts: number[]; heights: number[] } {
+  const d = new StripDetector(opts);
+  for (const s of slices) d.addSlice(s);
+  return d.finish();
 }
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
@@ -149,16 +205,17 @@ export async function importWebtoon(input: InputFile[], opts: WebtoonOptions = {
   if (!decode) return result;
 
   const byName = new Map(result.files.map((f) => [f.name, f]));
-  const slices: Pixels[] = [];
+  const detector = new StripDetector(detection);
   for (const p of m.pages) {
+    // Un tramo cada vez: se decodifica, se analiza y se libera.
     const px = await decode(await byName.get(p.image)!.read(), p.image);
     if (!px) {
       result.warnings.push(`«${p.image}»: no se puede decodificar; no se detectan viñetas.`);
       return result;
     }
-    slices.push(px);
+    detector.addSlice(px);
   }
-  const { panels, starts, heights } = detectStripPanels(slices, detection);
+  const { panels, starts, heights } = detector.finish();
   assignPanels(m.pages, panels, starts, heights, result.warnings);
   if (!panels.length) result.warnings.push('No se ha detectado ninguna viñeta (¿tira sin huecos entre viñetas?).');
   return result;

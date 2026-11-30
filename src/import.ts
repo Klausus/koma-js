@@ -48,11 +48,17 @@ const natural = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: tr
  * "Capítulo 12", "Chapter 12.5", "Ch. 7", "Episodio 3", "第13話", "Extra"...
  */
 export function parseBookmark(text: string): { type: string; number?: string } {
-  const num = (s: string) => s.replace(',', '.');
+  // Número normalizado para ids estables entre archivos: "01" → "1", "3,5" → "3.5", "012.50" → "12.5".
+  const num = (s: string) => {
+    const [int, dec] = s.replace(',', '.').split('.');
+    const i = String(Number(int));
+    const d = dec?.replace(/0+$/, '');
+    return d ? `${i}.${d}` : i;
+  };
   let m = text.match(/^\s*(cap[ií]tulo|chapter|chap\.?|ch\.?|cap\.?|episodio|episode|ep\.?)\s*#?\s*(\d+(?:[.,]\d+)?)/i);
   if (m) return { type: /^(episod|ep)/i.test(m[1]) ? 'episode' : 'chapter', number: num(m[2]) };
   m = text.match(/第\s*(\d+(?:\.\d+)?)\s*[話话回章]/);
-  if (m) return { type: 'chapter', number: m[1] };
+  if (m) return { type: 'chapter', number: num(m[1]) };
   if (/^\s*(extra|bonus|omake|especial|special)/i.test(text)) return { type: 'extra' };
   if (/^\s*(portada|cover)/i.test(text)) return { type: 'cover' };
   return { type: 'other' };
@@ -139,7 +145,13 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
     ids.add(id);
     return id;
   };
-  const marks = pageFiles.flatMap((f, k) => (ciPage.get(f)?.bookmark ? [{ k, text: ciPage.get(f)!.bookmark! }] : []));
+  let marks = pageFiles.flatMap((f, k) => (ciPage.get(f)?.bookmark ? [{ k, text: ciPage.get(f)!.bookmark! }] : []));
+  // Sin marcadores: si las páginas están repartidas en varias carpetas (Capítulo 1/, Capítulo 2/...),
+  // cada carpeta es una entrada del índice.
+  const dirOf = (name: string) => name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : '';
+  if (!marks.length && new Set(pages.map((p) => dirOf(p.image))).size > 1) {
+    marks = pages.flatMap((p, k) => (k === 0 || dirOf(p.image) !== dirOf(pages[k - 1].image) ? [{ k, text: dirOf(p.image).split('/').pop() || '(raíz)' }] : []));
+  }
   if (marks.length) {
     const cover = pageFiles.findIndex((f, k) => k < marks[0].k && ciPage.get(f)?.type === 'FrontCover');
     if (cover >= 0) contents.push({ id: uniqueId('cover'), type: 'cover', start: pages[cover].id, end: pages[cover].id });

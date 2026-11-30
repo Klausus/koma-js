@@ -22,7 +22,7 @@ export { parseComicInfo } from './comicinfo.ts';
 export { importImages, isJunk, parseBookmark, ImportError } from './import.ts';
 export type { InputFile, ImportOptions, ImportResult } from './import.ts';
 export { writeCbz, writeCbzBytes } from './write.ts';
-export { importWebtoon, detectStripPanels, assignPanels } from './webtoon.ts';
+export { importWebtoon, detectStripPanels, assignPanels, StripDetector } from './webtoon.ts';
 export type { WebtoonOptions, DetectionOptions, StripPanel } from './webtoon.ts';
 export { decodePng } from './pixels.ts';
 export type { Pixels, Decoder } from './pixels.ts';

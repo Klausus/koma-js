@@ -163,3 +163,93 @@ test('sin detección de viñetas (panels: false): solo los tramos', async () => 
   assert.equal(imp.manifest.metadata?.layout, 'scrolled');
   assert.equal(imp.manifest.pages[0].panels, undefined);
 });
+
+// --- Regresiones encontradas al probar en local con webtoons comerciales reales (no incluidos) ---
+// Cada caso reproduce con imágenes sintéticas un fallo real, sin usar nada de esas obras.
+
+/** Lienzo RGBA con utilidades de dibujo. */
+function canvas(width: number, height: number, bg: [number, number, number]) {
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) data.set([...bg, 255], i * 4);
+  const set = (x: number, y: number, c: [number, number, number]) => {
+    if (x >= 0 && y >= 0 && x < width && y < height) data.set([...c, 255], (y * width + x) * 4);
+  };
+  return {
+    px: { width, height, data } as Pixels,
+    rect(x0: number, y0: number, x1: number, y1: number, c: [number, number, number]) {
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) set(x, y, c);
+    },
+    /** Contorno fino de elipse (bocadillo blanco sobre fondo blanco). */
+    ring(cx: number, cy: number, rx: number, ry: number) {
+      for (let a = 0; a < 2 * Math.PI; a += 0.002) for (let d = 0; d < 2; d++) {
+        set(Math.round(cx + (rx - d) * Math.cos(a)), Math.round(cy + (ry - d) * Math.sin(a)), [0, 0, 0]);
+      }
+    },
+    /** Una línea de "texto": manchas oscuras. */
+    text(x0: number, y0: number, x1: number, h: number) {
+      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x1; x++) if ((x * 13 + y * 7) % 5 < 2) set(x, y, [20, 20, 20]);
+    },
+  };
+}
+
+async function detectIn(name: string, ...slices: Pixels[]) {
+  const dir = join(tmp(), name);
+  mkdirSync(dir);
+  slices.forEach((s, k) => writeFileSync(join(dir, `${k + 1}.png`), encodePng(s)));
+  const imp = await importWebtoonPath(dir);
+  await imp.close();
+  return imp.manifest.pages.flatMap((p) => p.panels ?? []).map((v) => v.shape as { x: number; y: number; w: number; h: number });
+}
+
+test('regresión: un bocadillo blanco sobre fondo blanco no se parte en trozos', async () => {
+  const c = canvas(720, 1400, [255, 255, 255]);
+  c.ring(360, 300, 220, 140); // bocadillo suelto en el hueco
+  c.text(250, 290, 470, 18);
+  c.ring(250, 760, 160, 90); // bocadillo que sobresale por encima de una viñeta
+  c.text(170, 740, 330, 16);
+  c.rect(40, 800, 680, 1300, [90, 60, 140]);
+  const panels = await detectIn('bocadillos', c.px);
+  assert.equal(panels.length, 2, JSON.stringify(panels));
+  assert.ok(panels[1].y * 1400 < 680, 'la viñeta incluye el bocadillo que sobresale');
+});
+
+test('regresión: las líneas de una misma cartela forman un solo bloque', async () => {
+  const c = canvas(720, 900, [255, 255, 255]);
+  c.rect(40, 40, 680, 400, [70, 120, 160]);
+  c.text(200, 520, 520, 22); // línea 1
+  c.text(160, 560, 560, 22); // línea 2, separada 18 px (2,5 % del ancho)
+  const panels = await detectIn('cartela', c.px);
+  assert.equal(panels.length, 2, JSON.stringify(panels));
+});
+
+test('regresión: una viñeta con fondo liso a todo el ancho no se parte', async () => {
+  const c = canvas(720, 900, [255, 255, 255]);
+  c.rect(0, 200, 720, 600, [20, 50, 110]); // franja azul lisa, a sangre
+  c.text(120, 260, 600, 20);
+  c.rect(330, 430, 390, 490, [200, 200, 220]); // icono
+  const panels = await detectIn('franja', c.px);
+  assert.equal(panels.length, 1, JSON.stringify(panels));
+  assert.ok(Math.abs(panels[0].y * 900 - 200) < 3 && Math.abs(panels[0].h * 900 - 400) < 3, JSON.stringify(panels[0]));
+});
+
+// No es una regresión (también pasaba antes): protege la regla del color de fondo.
+test('protección: tira con fondo de color (no blanco ni negro) separa sus viñetas', async () => {
+  const pastel: [number, number, number] = [250, 214, 165];
+  const c = canvas(720, 1300, pastel);
+  c.rect(40, 60, 680, 500, [60, 90, 70]);
+  c.rect(40, 700, 680, 1200, [120, 40, 60]);
+  assert.equal((await detectIn('pastel', c.px)).length, 2);
+});
+
+test('regresión: capítulos en subcarpetas → índice con números normalizados', async () => {
+  const dir = join(tmp(), 'Arco 1');
+  for (const cap of ['Capítulo 01', 'Capítulo 02', 'Capítulo 10']) {
+    mkdirSync(join(dir, cap), { recursive: true });
+    for (const n of ['01', '02']) writeFileSync(join(dir, cap, `${n}.png`), encodePng(slice(100, 200, [[10, 10, 90, 190]])));
+  }
+  const imp = await importWebtoonPath(dir, { panels: false });
+  await imp.close();
+  assert.deepEqual(imp.manifest.contents?.map((c) => [c.id, c.number, c.start, c.end]), [
+    ['ch-1', '1', 'p1', 'p2'], ['ch-2', '2', 'p3', 'p4'], ['ch-10', '10', 'p5', 'p6'],
+  ]);
+});

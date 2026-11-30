@@ -106,6 +106,15 @@ Detectar viñetas requiere decodificar las imágenes:
 
 Con el episodio 1 de Pepper&Carrot cortado en tramos, la detección coincide con las viñetas anotadas a mano con una diferencia máxima de 0,4 % (unos 4 px en 1.200).
 
+También se ha probado **en local** con dos webtoons coreanos comerciales traducidos (más de 250 tramos en PNG y JPEG, con fondos blancos, negros y degradados), que no se incluyen en el repositorio. De ahí salieron varias mejoras: detección en streaming (memoria acotada), índice desde subcarpetas y una detección más robusta. Cada fallo encontrado tiene su prueba sintética.
+
+Cómo decide:
+- **Hueco:** una fila del color de fondo de la tira (blanco, negro o el color uniforme más frecuente del tramo) en la que prácticamente ningún píxel se sale de ese color. Así, el contorno fino de un bocadillo o el fondo liso de una viñeta cuentan como contenido.
+- **Bocadillos que sobresalen** de una viñeta se incluyen en ella.
+- **Las líneas de una misma cartela** se unen en un solo paso de lectura.
+
+**Límite conocido:** dos viñetas **sin hueco entre ellas** (escenas a sangre que empiezan justo donde acaba la anterior, o montajes diagonales superpuestos) se detectan como un solo paso de lectura. Separarlas necesitaría otro tipo de análisis (bordes, cambios de escena). En el editor se parten de un clic.
+
 **El CBR solo es una entrada:** se extrae y el resultado siempre es un CBZ. Para extraerlo se usa `bsdtar` (libarchive, licencia BSD), que viene con macOS y BSD; en Linux se instala con `libarchive-tools`. Si no está, se prueba con 7-Zip o `unrar`. En el navegador, `importImages` y `writeCbz` funcionan igual con la lista de ficheros de un ZIP o de una carpeta elegida por el usuario.
 
 ### Línea de comandos
