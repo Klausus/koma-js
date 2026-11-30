@@ -21,6 +21,8 @@ import { importAcbf } from './acbf.ts';
 import { findDivinaManifest, importDivina } from './divina.ts';
 import { importMokuro } from './mokuro.ts';
 import { importPdf } from './pdfimport.ts';
+import { encodePng } from './png.ts';
+import { transformImages, type Encoder, type ImageFormat, type TransformOptions, type TransformResult } from './transform.ts';
 
 /** Fichero en disco leído por partes. Hay que cerrarlo (`close`) al terminar. */
 export async function fileSource(path: string): Promise<RandomAccessSource> {
@@ -361,13 +363,85 @@ export async function renderPdfPage(pdf: string, page: number, dpi: number): Pro
   }
 }
 
+// --- Codificación (transformación de imágenes) -------------------------------------------------
+
+/** Programas que codifican WebP a partir de un PNG: cwebp (libwebp), ImageMagick o ffmpeg con libwebp. */
+const WEBP_ENCODERS: { name: string; probe: () => Promise<boolean>; run(inp: string, out: string, q: number): Promise<unknown> }[] = [
+  { name: 'cwebp', probe: async () => !!(await run('cwebp', ['-version'])), run: (i, o, q) => run('cwebp', ['-quiet', '-q', String(q), '-m', '4', i, '-o', o]) },
+  { name: 'magick', probe: async () => /webp/i.test((await run('magick', ['-list', 'format'])).stdout), run: (i, o, q) => run('magick', [i, '-quality', String(q), `WEBP:${o}`]) },
+  {
+    name: 'convert', probe: async () => process.platform !== 'win32' && /webp/i.test((await run('convert', ['-list', 'format'])).stdout),
+    run: (i, o, q) => run('convert', [i, '-quality', String(q), `WEBP:${o}`]),
+  },
+  { name: 'ffmpeg', probe: async () => /libwebp/.test((await run('ffmpeg', ['-hide_banner', '-encoders'])).stdout), run: (i, o, q) => run('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-i', i, '-c:v', 'libwebp', '-quality', String(q), o]) },
+];
+let webpEncoder: (typeof WEBP_ENCODERS)[number] | null | undefined;
+
+/** ¿Hay en el sistema un programa para codificar WebP? (se comprueba una vez). */
+export async function findWebpEncoder(): Promise<string | undefined> {
+  if (webpEncoder === undefined) {
+    webpEncoder = null;
+    for (const e of WEBP_ENCODERS) {
+      try { if (await e.probe()) { webpEncoder = e; break; } } catch { /* no está */ }
+    }
+  }
+  return webpEncoder?.name;
+}
+
+/**
+ * Codificador para Node: JPEG con jpeg-js, PNG propio y WebP con un programa del sistema
+ * (a partir de un PNG temporal sin pérdida).
+ */
+export const nodeEncoder: Encoder = async (px, format, quality, grayscale) => {
+  if (format === 'png') return encodePng(px, grayscale);
+  if (format === 'jpeg') {
+    let data = px.data;
+    if (grayscale) {
+      data = new Uint8Array(px.data.length);
+      for (let i = 0; i < px.data.length; i += 4) {
+        const y = Math.round(0.299 * px.data[i] + 0.587 * px.data[i + 1] + 0.114 * px.data[i + 2]);
+        data[i] = data[i + 1] = data[i + 2] = y;
+        data[i + 3] = 255;
+      }
+    }
+    return new Uint8Array(jpeg.encode({ data, width: px.width, height: px.height }, quality).data);
+  }
+  if (!(await findWebpEncoder())) return undefined;
+  const dir = await mkdtemp(join(tmpdir(), 'koma-webp-'));
+  try {
+    const inp = join(dir, 'in.png'), out = join(dir, 'out.webp');
+    await writeFile(inp, encodePng(px, grayscale));
+    await webpEncoder!.run(inp, out, quality);
+    const bytes = new Uint8Array(await readFile(out));
+    return imageInfo(bytes)?.mediaType === 'image/webp' ? bytes : undefined;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
+/** Transforma las imágenes de un resultado de importación con los codificadores de Node. */
+export function transformPath(result: PathImport, opts: Omit<TransformOptions, 'decode' | 'encode' | 'canEncode'>): Promise<TransformResult & PathImport> {
+  return transformImages(result, {
+    ...opts,
+    decode: nodeDecoder,
+    encode: nodeEncoder,
+    canEncode: async (f: ImageFormat) => f !== 'webp' || !!(await findWebpEncoder()),
+  }).then((r) => ({ ...r, close: result.close }));
+}
+
 /**
  * Decodificador para Node: PNG (propio) y JPEG (jpeg-js), con límites de tamaño. WebP, GIF y otros
  * formatos se convierten a un PNG temporal con un programa del sistema (convertToPng).
  */
 export const nodeDecoder: Decoder = async (bytes) => {
   const type = imageInfo(bytes)?.mediaType;
-  if (type === 'image/png') return decodePng(bytes);
+  if (type === 'image/png') {
+    // PNG de 16 bits o entrelazados: los convierte un programa del sistema.
+    const px = decodePng(bytes);
+    if (px) return px;
+    const png = await convertToPng(bytes, 'png');
+    return png ? decodePng(png) : undefined;
+  }
   if (type === 'image/jpeg') {
     const img = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true, maxResolutionInMP: 200, maxMemoryUsageInMB: 1024 });
     return { width: img.width, height: img.height, data: img.data };

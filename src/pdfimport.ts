@@ -4,6 +4,7 @@
 // imágenes, dibujo vectorial, JPEG 2000, JBIG2...) se renderizan si quien llama aporta un `render`
 // (en Node, un programa del sistema); si no, se avisa. Universal: navegador y Node.
 import { unzlibSync, zlibSync } from 'fflate';
+import { pngFile } from './png.ts';
 import { ImportError, markSpreads, parseBookmark, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
 import { imageInfo } from './imagesize.ts';
 import { canonicalLang } from './lang.ts';
@@ -13,7 +14,6 @@ import {
 } from './pdf.ts';
 import type { RandomAccessSource } from './sources.ts';
 import type { ContentsEntry, Manifest, Page, TranslationRef } from './types.ts';
-import { crc32 } from './zip.ts';
 
 export interface PdfImportOptions extends ImportOptions {
   /**
@@ -28,30 +28,6 @@ export interface PdfImportOptions extends ImportOptions {
 interface Extracted { ext: string; width: number; height: number; read: () => Promise<Uint8Array> }
 
 // --- PNG ---------------------------------------------------------------------------------------
-
-function pngFile(width: number, height: number, colorType: number, bitDepth: number, zlibData: Uint8Array, palette?: Uint8Array): Uint8Array {
-  const chunk = (type: string, data: Uint8Array) => {
-    const out = new Uint8Array(12 + data.length);
-    const dv = new DataView(out.buffer);
-    dv.setUint32(0, data.length);
-    out.set([type.charCodeAt(0), type.charCodeAt(1), type.charCodeAt(2), type.charCodeAt(3)], 4);
-    out.set(data, 8);
-    dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-    return out;
-  };
-  const ihdr = new Uint8Array(13);
-  const dv = new DataView(ihdr.buffer);
-  dv.setUint32(0, width);
-  dv.setUint32(4, height);
-  ihdr.set([bitDepth, colorType, 0, 0, 0], 8);
-  const parts = [Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr)];
-  if (palette) parts.push(chunk('PLTE', palette));
-  parts.push(chunk('IDAT', zlibData), chunk('IEND', new Uint8Array()));
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
-}
 
 /** Filas de muestras sin filtrar → datos IDAT (filtro 0 en cada fila). */
 function idatFromRows(samples: Uint8Array, rowLen: number, height: number): Uint8Array {

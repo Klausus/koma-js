@@ -108,6 +108,30 @@ Lo que Koma 0.1 todavía no recoge (marcado dentro del texto, notas, saltos, tra
 
 Si el orden natural de los nombres no es el de lectura, las páginas se renombran. Lo que Koma 0.1 no recoge (descripciones de accesibilidad, textos sin posición, audio, imágenes alternativas, transiciones) se avisa. Con el ejemplo de cómic accesible de Readium (*Pepper&Carrot*, 8 páginas, 29 viñetas) el resultado valida sin errores ni avisos.
 
+### Imágenes: formato, calidad y tamaño (opcional)
+
+Por defecto, `koma import` copia las imágenes tal cual, sin recomprimir. Si se quiere un CBZ para un dispositivo concreto, se puede forzar el formato, la calidad y el tamaño. Se hace con un preset o a mano, y lo puesto a mano modifica el preset:
+
+| Preset | Formato | Por páginas | Webtoon | Para |
+|---|---|---|---|---|
+| `tablet` | JPEG 90 | alto ≤ 2560 px | ancho ≤ 1440 px | tabletas |
+| `movil` (alias `ereader`) | JPEG 80 | alto ≤ 2000 px | ancho ≤ 1080 px | móviles y lectores de tinta en color |
+| `ereader-bn` | JPEG 80, escala de grises | alto ≤ 2000 px | ancho ≤ 1080 px | lectores de tinta en blanco y negro |
+| `ligero` | WebP 75 (sin codificador WebP, JPEG 75) | alto ≤ 1600 px | ancho ≤ 800 px | ocupar lo mínimo |
+
+```sh
+koma import "Tomo 1.cbr" --preset movil
+koma import "Tomo 1.cbr" --preset movil --quality 70
+koma import "Tomo 1.cbr" --format webp --quality 85 --max-height 2400 --gray
+```
+
+- El tamaño es un **máximo**: nunca se amplía. Una doble página puede medir el doble de ancho. En una tira vertical se limita el ancho, con la misma escala en todos los tramos.
+- Para reducir se **promedian áreas**, el método correcto: sin dientes de sierra ni líneas finas perdidas.
+- Viñetas y regiones no cambian, porque sus coordenadas son proporcionales. Solo cambian el tamaño de cada página y, si cambia el formato, la extensión del fichero.
+- Si el formato no cambia y no hay que reducir, se conserva el original cuando recomprimirlo no lo hace más pequeño. Recomprimir un JPEG muy comprimido a calidad 80 puede hacerlo crecer.
+- JPEG y PNG se codifican sin programas externos. WebP necesita `cwebp` (paquete `webp`), ImageMagick o `ffmpeg` con libwebp.
+- **Rendimiento:** con un tomo real de 358 páginas (1826×2730, 476 MB), `--preset movil` tarda unos 2 minutos y lo deja en 313 MB.
+
 ### PDF
 
 Muchos cómics se distribuyen en PDF cuyas páginas son imágenes. `koma import tomo.pdf` las saca **sin recomprimir**:
@@ -208,6 +232,7 @@ Mi tomo.cbz
 | `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |
 | `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |
 | `importPdf(source, { render, convert })` | Importador de PDF de páginas-imagen (universal; el renderizado lo aporta quien llama). |
+| `transformImages(result, opts)`, `PRESETS`, `resizeArea` | Transformación opcional de las imágenes (universal; los codificadores los aporta quien llama). En Node: `transformPath`, `nodeEncoder`. |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |

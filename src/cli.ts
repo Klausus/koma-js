@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // koma: línea de comandos de koma-js.
 import { existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { importPath, importWebtoonPath, openKomaFile, writeCbzFile } from './node.ts';
+import { importPath, importWebtoonPath, openKomaFile, transformPath, writeCbzFile, type PathImport } from './node.ts';
+import type { ImageFormat, ImageTransform, TransformStats } from './transform.ts';
 import type { Unit } from './types.ts';
 
 const HELP = `Uso:
@@ -35,13 +37,30 @@ import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
                                 viñetas detectadas por los huecos entre ellas
            --no-panels          Con --webtoon: no detectar viñetas
            --dry-run            Mostrar el resultado sin escribir nada
-           --force              Sobrescribir el CBZ de salida si ya existe`;
+           --force              Sobrescribir el CBZ de salida si ya existe
+
+         Imágenes (opcional; por defecto se copian tal cual, sin recomprimir):
+           --preset <nombre>    tablet       JPEG 90, alto máx. 2560 px (webtoon: ancho máx. 1440)
+                                movil        JPEG 80, alto máx. 2000 px (webtoon: ancho máx. 1080);
+                                             también para lectores de tinta en color (alias ereader)
+                                ereader-bn   como movil, en escala de grises
+                                ligero       WebP 75, alto máx. 1600 px (webtoon: ancho máx. 800);
+                                             sin codificador WebP, JPEG 75
+                                original     no tocar las imágenes
+           --format <f>         jpg, png o webp (WebP necesita cwebp, ImageMagick o ffmpeg)
+           --quality <n>        Calidad de JPEG y WebP, de 1 a 100 (por defecto, 85)
+           --max-height <px>    Alto máximo (nunca se amplía; no se aplica en webtoon)
+           --max-width <px>     Ancho máximo (una doble página puede medir el doble)
+           --gray               Escala de grises
+                                Las opciones sueltas modifican el preset: --preset movil --quality 70.
+                                Si el formato no cambia y no hay que reducir, se conserva la imagen
+                                original cuando recomprimirla no la hace más pequeña.`;
 
 // --- Argumentos ---
 const argv = process.argv.slice(2);
 const flags = new Map<string, string | true>();
 const positional: string[] = [];
-const VALUED = new Set(['--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue']);
+const VALUED = new Set(['--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue', '--preset', '--format', '--quality', '--max-height', '--max-width']);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (VALUED.has(a)) flags.set(a, argv[++i] ?? '');
@@ -145,10 +164,37 @@ async function doImport(input: string) {
     series: str(flag('--series')),
     unit,
   };
-  const result = flags.has('--webtoon')
+  // Transformación opcional de las imágenes.
+  const int = (name: string, min: number, max: number) => {
+    const v = str(flag(name));
+    if (v === undefined) return undefined;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} espera un número entero entre ${min} y ${max}.`);
+    return n;
+  };
+  const fmt = str(flag('--format'))?.toLowerCase();
+  if (fmt && !['jpg', 'jpeg', 'png', 'webp'].includes(fmt)) throw new Error('--format espera jpg, png o webp.');
+  const imageOpts = {
+    preset: str(flag('--preset')),
+    format: fmt ? (fmt === 'jpg' ? 'jpeg' : fmt) as ImageFormat : undefined,
+    quality: int('--quality', 1, 100),
+    maxHeight: int('--max-height', 16, 100_000),
+    maxWidth: int('--max-width', 16, 100_000),
+    grayscale: flags.has('--gray') || flags.has('--grayscale') ? true : undefined,
+  };
+  const transforming = Object.values(imageOpts).some((v) => v !== undefined) && imageOpts.preset !== 'original';
+
+  const imported = flags.has('--webtoon')
     ? await importWebtoonPath(abs, { ...common, panels: !flags.has('--no-panels') })
     : await importPath(abs, { ...common, detectSpreads: !flags.has('--no-spreads') });
+  let result: PathImport & { stats?: TransformStats; effective?: ImageTransform & { preset?: string } } = imported;
   try {
+    if (transforming) {
+      result = await transformPath(imported, {
+        ...imageOpts,
+        onProgress: process.stdout.isTTY ? (done, total) => process.stdout.write(`\r  Imágenes: ${done}/${total}`) : undefined,
+      });
+    }
     const m = result.manifest;
     const spreads = m.pages.filter((p) => p.spread).length;
     console.log(`${input} → ${flags.has('--dry-run') ? '(sin escribir) ' : ''}${out}`);
@@ -166,7 +212,25 @@ async function doImport(input: string) {
     const nTexts = m.pages.reduce((n, p) => n + (p.texts?.length ?? 0), 0);
     const tr = (m.translations ?? []).map((t) => `${t.id} (${t.lettering === 'image' ? 'imagen' : 'texto'})`).join(', ');
     if (m.metadata?.layout !== 'scrolled' && (nPanels || nTexts)) console.log(`  ${nPanels} viñetas, ${nTexts} regiones de texto${tr ? `, traducciones: ${tr}` : ''}`);
-    if (!flags.has('--dry-run')) await writeCbzFile(out, m, result.files, result.extra);
+    if (result.effective) {
+      const { preset, ...t } = result.effective;
+      const parts = [t.format ? `${t.format.toUpperCase()}${t.format !== 'png' ? ` ${t.quality ?? 85}` : ''}` : 'formato original', t.maxHeight ? `alto ≤ ${t.maxHeight} px` : '', t.maxWidth ? `ancho ≤ ${t.maxWidth} px` : '', t.grayscale ? 'escala de grises' : ''].filter(Boolean);
+      console.log(`  Imágenes: ${parts.join(', ')}${preset ? ` (preset ${preset})` : ''}`);
+    }
+    if (!flags.has('--dry-run')) {
+      try {
+        await writeCbzFile(out, m, result.files, result.extra);
+      } catch (e) {
+        await rm(out, { force: true });
+        throw e;
+      }
+      const st = result.stats;
+      if (st) {
+        if (process.stdout.isTTY) process.stdout.write('\r');
+        const mb = (b: number) => `${(b / 1048576).toFixed(1).replace('.', ',')} MB`;
+        console.log(`  Imágenes: ${st.recoded} convertidas${st.kept ? `, ${st.kept} sin cambios (ya cumplían, o recomprimirlas no las hacía más pequeñas)` : ''}; ${mb(st.bytesIn)} → ${mb(st.bytesOut)}`);
+      }
+    }
   } finally {
     await result.close();
   }
