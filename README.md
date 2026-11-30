@@ -129,6 +129,12 @@ await imp.close();
 
 Detectar viñetas requiere decodificar las imágenes:
 - en Node, PNG con un decodificador propio y JPEG con [jpeg-js](https://github.com/eugeneware/jpeg-js), en JavaScript puro;
+- en Node, **WebP y GIF** se convierten a un PNG temporal con un programa del sistema, solo para analizarlos: el CBZ guarda siempre la imagen original, sin recomprimir. Se usa el primero que haya:
+  - macOS: `sips`, incluido en el sistema;
+  - Windows: PowerShell, incluido. Lee GIF siempre; WebP necesita la extensión de imágenes WebP de Windows;
+  - cualquier sistema: `dwebp` (paquete `webp` en Linux), ImageMagick o `ffmpeg`.
+
+  Si no hay ninguno, ese tramo cuenta como contenido sin huecos, se avisa y la detección sigue con los demás;
 - en el navegador, `importWebtoon` recibe un `decode` que puede usar el decodificador del propio navegador (`createImageBitmap` + `OffscreenCanvas`).
 
 Con el episodio 1 de Pepper&Carrot cortado en tramos, la detección coincide con las viñetas anotadas a mano con una diferencia máxima de 0,4 % (unos 4 px en 1.200).

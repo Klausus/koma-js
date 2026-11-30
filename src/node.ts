@@ -1,5 +1,5 @@
 // Ayudas para Node.js: abrir un CBZ desde disco, con sus ficheros externos (spec §2.3).
-import { open, readdir, readFile } from 'node:fs/promises';
+import { open, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { KomaBook, type OpenKomaOptions } from './book.ts';
 import type { RandomAccessSource } from './sources.ts';
@@ -196,15 +196,96 @@ export async function findMokuroPair(path: string): Promise<{ file: string; volu
   return (await exists(file)) ? { file, volume: trimmed } : undefined;
 }
 
-/** Decodificador para Node: PNG (propio) y JPEG (jpeg-js), con límites de tamaño. */
-export const nodeDecoder: Decoder = (bytes) => {
+// --- Conversión temporal a PNG (WebP, GIF...) -------------------------------------------------
+
+/**
+ * Programas del sistema que convierten una imagen a PNG de 8 bits sin entrelazar (lo que lee
+ * decodePng). Solo se usa para analizar: el CBZ guarda siempre la imagen original.
+ * - macOS: sips (incluido en el sistema).
+ * - Windows: PowerShell con WIC (incluido; WebP necesita la extensión de imágenes WebP de Windows).
+ * - Cualquier sistema: dwebp (libwebp), ImageMagick o ffmpeg, si están instalados.
+ * Las rutas van por variables de entorno o como argumentos, nunca dentro de un script.
+ */
+const WIC_SCRIPT = [
+  'Add-Type -AssemblyName PresentationCore',
+  '$s = [IO.File]::OpenRead($env:KOMA_IN)',
+  'try {',
+  "  $d = [Windows.Media.Imaging.BitmapDecoder]::Create($s, 'PreservePixelFormat', 'OnLoad')",
+  '  $c = New-Object Windows.Media.Imaging.FormatConvertedBitmap($d.Frames[0], [Windows.Media.PixelFormats]::Bgra32, $null, 0)',
+  '  $e = New-Object Windows.Media.Imaging.PngBitmapEncoder',
+  "  $e.Interlace = 'Off'",
+  '  $e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($c))',
+  '  $o = [IO.File]::Create($env:KOMA_OUT)',
+  '  try { $e.Save($o) } finally { $o.Close() }',
+  '} finally { $s.Close() }',
+].join('; ');
+
+interface Converter { name: string; platform?: NodeJS.Platform; formats?: string[]; run(inp: string, out: string): Promise<unknown> }
+const CONVERTERS: Converter[] = [
+  { name: 'sips', platform: 'darwin', run: (i, o) => run('sips', ['-s', 'format', 'png', i, '--out', o]) },
+  {
+    name: 'powershell', platform: 'win32',
+    run: (i, o) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIC_SCRIPT], { env: { ...process.env, KOMA_IN: i, KOMA_OUT: o }, windowsHide: true }),
+  },
+  { name: 'dwebp', formats: ['webp'], run: (i, o) => run('dwebp', ['-quiet', i, '-png', '-o', o]) },
+  { name: 'magick', run: (i, o) => run('magick', [`${i}[0]`, '-depth', '8', '-interlace', 'none', `PNG32:${o}`]) },
+  { name: 'convert', platform: undefined, run: (i, o) => run('convert', [`${i}[0]`, '-depth', '8', '-interlace', 'none', `PNG32:${o}`]) },
+  { name: 'ffmpeg', run: (i, o) => run('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-i', i, '-frames:v', '1', '-pix_fmt', 'rgba', o]) },
+];
+// En Windows, "convert" es otro programa del sistema (convierte discos): no se usa.
+const usable = (c: Converter, ext: string) =>
+  (!c.platform || c.platform === process.platform) && (!c.formats || c.formats.includes(ext)) && !(c.name === 'convert' && process.platform === 'win32');
+
+/** Último programa que funcionó para cada formato (null: ninguno), para no reintentar en cada tramo. */
+const converterFor = new Map<string, Converter | null>();
+
+/**
+ * Convierte una imagen a PNG con un programa del sistema, en una carpeta temporal que se borra al
+ * terminar. Devuelve los bytes del PNG, o undefined si no hay ningún programa que lo consiga.
+ */
+export async function convertToPng(bytes: Uint8Array, ext: string): Promise<Uint8Array | undefined> {
+  ext = ext.toLowerCase().replace(/^\./, '');
+  const known = converterFor.get(ext);
+  if (known === null) return undefined;
+  const dir = await mkdtemp(join(tmpdir(), 'koma-img-'));
+  try {
+    const inp = join(dir, `in.${ext}`), out = join(dir, 'out.png');
+    await writeFile(inp, bytes);
+    for (const c of known ? [known] : CONVERTERS.filter((c) => usable(c, ext))) {
+      try {
+        await rm(out, { force: true });
+        await c.run(inp, out);
+        const png = new Uint8Array(await readFile(out));
+        // Lo que lee decodePng: PNG de 8 bits por canal y sin entrelazar.
+        if (!(png.length > 33 && png[0] === 0x89 && png[1] === 0x50 && png[24] === 8 && png[28] === 0)) continue;
+        converterFor.set(ext, c);
+        return png;
+      } catch {
+        if (known) return undefined; // este fichero falla con el programa que funcionaba: no es del formato
+      }
+    }
+    converterFor.set(ext, null);
+    return undefined;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Decodificador para Node: PNG (propio) y JPEG (jpeg-js), con límites de tamaño. WebP, GIF y otros
+ * formatos se convierten a un PNG temporal con un programa del sistema (convertToPng).
+ */
+export const nodeDecoder: Decoder = async (bytes) => {
   const type = imageInfo(bytes)?.mediaType;
   if (type === 'image/png') return decodePng(bytes);
   if (type === 'image/jpeg') {
     const img = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true, maxResolutionInMP: 200, maxMemoryUsageInMB: 1024 });
     return { width: img.width, height: img.height, data: img.data };
   }
-  return undefined;
+  const ext = type?.split('/')[1];
+  if (!ext) return undefined;
+  const png = await convertToPng(bytes, ext);
+  return png ? decodePng(png) : undefined;
 };
 
 /**

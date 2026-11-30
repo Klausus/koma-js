@@ -119,6 +119,22 @@ export class StripDetector {
     this.acc += s.height * scale;
   }
 
+  /**
+   * Tramo que no se ha podido decodificar: cuenta como contenido sin huecos, de borde a borde, para
+   * que la detección siga con el resto de la tira y las posiciones de los tramos siguientes cuadren.
+   */
+  addOpaqueSlice(width: number, height: number): void {
+    if (!this.W) this.W = width;
+    const scale = this.W / width;
+    this.starts.push(this.acc);
+    this.heights.push(height * scale);
+    const top = this.acc, bottom = this.acc + height * scale;
+    if (!this.block) this.block = { top, bottom, x0: 0, x1: 1 };
+    else { this.block.bottom = bottom; this.block.x0 = 0; this.block.x1 = 1; }
+    this.gapRun = 0;
+    this.acc = bottom;
+  }
+
   private closeBlock() {
     const b = this.block!;
     this.block = null;
@@ -206,14 +222,16 @@ export async function importWebtoon(input: InputFile[], opts: WebtoonOptions = {
 
   const byName = new Map(result.files.map((f) => [f.name, f]));
   const detector = new StripDetector(detection);
+  const undecodable: string[] = [];
   for (const p of m.pages) {
     // Un tramo cada vez: se decodifica, se analiza y se libera.
     const px = await decode(await byName.get(p.image)!.read(), p.image);
-    if (!px) {
-      result.warnings.push(`«${p.image}»: no se puede decodificar; no se detectan viñetas.`);
-      return result;
-    }
-    detector.addSlice(px);
+    if (px && px.width === p.width && px.height === p.height) detector.addSlice(px);
+    else { undecodable.push(p.image); detector.addOpaqueSlice(p.width, p.height); }
+  }
+  if (undecodable.length) {
+    const list = undecodable.slice(0, 3).map((n) => `«${n}»`).join(', ') + (undecodable.length > 3 ? '...' : '');
+    result.warnings.push(`${undecodable.length} tramo(s) no se han podido decodificar (${list}): cuentan como contenido sin huecos y no se cortan viñetas dentro de ellos. En Node, WebP y GIF necesitan sips (macOS), PowerShell (Windows), dwebp, ImageMagick o ffmpeg.`);
   }
   const { panels, starts, heights } = detector.finish();
   assignPanels(m.pages, panels, starts, heights, result.warnings);

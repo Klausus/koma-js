@@ -8,6 +8,7 @@ on:
 jobs:
   test:
     name: Tipos, pruebas y paquete
+    # Solo Linux en GitHub por decisión del proyecto; macOS y Windows se prueban en local.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,12 +18,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: bsdtar (libarchive) para las pruebas de CBR
-        run: sudo apt-get update -q && sudo apt-get install -y -q libarchive-tools
+      # bsdtar para los CBR, y dwebp e ImageMagick para analizar tramos WebP y GIF.
+      - name: Herramientas del sistema
+        run: sudo apt-get update -q && sudo apt-get install -y -q libarchive-tools webp imagemagick
       - run: npm ci
       - name: Comprobación de tipos
         run: npm run typecheck
-      - name: Pruebas (vectores de la especificación, ZIP, ejemplos reales e importador)
+      - name: Pruebas (vectores de la especificación, ZIP, ejemplos reales e importadores)
         run: npm test
       - name: Compilación del paquete
         run: npm run build && npm pack --dry-run
