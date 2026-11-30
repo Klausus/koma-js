@@ -1,7 +1,7 @@
 // Importador ACBF → Koma (spec, apéndice B). Admite un .acbf suelto (con imágenes en base64 o
 // junto a él) o un CBZ/carpeta que contenga un .acbf. Universal: navegador y Node.
 import { contains } from './geometry.ts';
-import { ImportError, parseBookmark, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
+import { ImportError, parseBookmark, resolvePath, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
 import { imageInfo } from './imagesize.ts';
 import { canonicalLang } from './lang.ts';
 import type {
@@ -16,16 +16,6 @@ const KIND: Record<string, string> = {
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
 const isHex = (c?: string) => !!c && /^#[0-9a-fA-F]{6}$/.test(c);
-
-/** Ruta relativa resuelta dentro del archivo; undefined si se sale de él. */
-function resolvePath(base: string, href: string): string | undefined {
-  const parts = base ? base.split('/') : [];
-  for (const seg of href.split('/')) {
-    if (seg === '' || seg === '.') continue;
-    if (seg === '..') { if (!parts.length) return undefined; parts.pop(); } else parts.push(seg);
-  }
-  return parts.join('/');
-}
 
 function base64Bytes(b64: string): Uint8Array {
   const bin = atob(b64.replace(/\s+/g, ''));

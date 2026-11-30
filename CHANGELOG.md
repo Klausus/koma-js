@@ -18,6 +18,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 - Decodificador PNG propio (`decodePng`) y JPEG con jpeg-js en Node.
 - Importador ACBF (`importAcbf`; automático en `importPath` y `koma import`): viñetas, zonas de texto multidioma fusionadas por polígono, tipos, colores, zonas transparentes (`background: "none"`), inversión, rotación, títulos de página como índice, serie, traductores, `<reading-direction>` e imágenes en base64. Avisa de lo que Koma 0.1 no recoge. Probado en local con *Craphound*, el ejemplo oficial de ACBF.
 - Lector de XML mínimo (`parseXml`), sin expansión de entidades del documento.
+- Importador Divina (`importDivina`; automático en `importPath` y `koma import` para carpetas, `.divina`, CBZ o `manifest.json`): páginas con su tamaño real, metadatos, índice aplanado, viñetas y bocadillos de Guided Navigation (`#xywh` en porcentaje o píxeles) con texto por idioma, y renombrado de páginas si su orden natural no es el de lectura. Probado en local con el ejemplo de cómic accesible de Readium.
 - Detección afinada tras probarla en local con webtoons comerciales (no incluidos): streaming (`StripDetector`, memoria acotada), huecos solo del color de fondo de la tira y sin píxeles sueltos (bocadillos enteros, fondos lisos), unión de las líneas de una cartela, e índice desde subcarpetas (`Capítulo 01/` → `ch-1`). Números de capítulo normalizados en todos los importadores.
 - Las pruebas validan cada resultado con el validador de referencia de la especificación (`koma-validate`, desde el submódulo).
 

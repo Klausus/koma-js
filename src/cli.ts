@@ -7,7 +7,7 @@ import type { Unit } from './types.ts';
 
 const HELP = `Uso:
   koma info <archivo.cbz> [--lang <idiomas>] [--json]
-  koma import <carpeta|archivo.cbz|archivo.cbr|libro.acbf> [opciones]
+  koma import <carpeta|archivo.cbz|archivo.cbr|libro.acbf|libro.divina> [opciones]
 
 info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección de lectura,
          páginas, viñetas, regiones de texto y traducciones, y cuál se elegiría.
@@ -17,10 +17,10 @@ info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección d
 import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
          Acepta una carpeta de imágenes, un CBZ o un CBR (el CBR solo se lee: el
          resultado siempre es un CBZ). Las páginas van en orden natural de nombre.
-         Si la entrada contiene un libro ACBF (.acbf), se importan sus viñetas, textos
-         e idiomas.
+         Si la entrada contiene un libro ACBF (.acbf) o una publicación Divina
+         (manifest.json, .divina), se importan sus viñetas, textos e idiomas.
            -o, --output <f>     CBZ de salida. Por defecto: <carpeta>.cbz, <nombre>.cbz
-                                para un CBR, o <nombre>.koma.cbz para un CBZ
+                                para un CBR o .divina, o <nombre>.koma.cbz para un CBZ
            --ltr | --rtl        Dirección de lectura (si no, se toma de ComicInfo.xml
                                 o se asume izquierda a derecha)
            --lang <idioma>      Idioma rotulado en las imágenes (BCP 47, p. ej. ja)
@@ -121,7 +121,8 @@ async function doImport(input: string) {
   const isCbz = /\.cbz$/i.test(abs);
   const defaultOut = isCbz
     ? abs.replace(/\.cbz$/i, '.koma.cbz')
-    : /\.(cbr|rar)$/i.test(abs) ? abs.replace(/\.(cbr|rar)$/i, '.cbz') : join(dirname(abs), `${basename(abs)}.cbz`);
+    : /\.(cbr|rar|divina)$/i.test(abs) ? abs.replace(/\.(cbr|rar|divina)$/i, '.cbz')
+    : /(^|[\\/])manifest\.json$/i.test(abs) ? `${dirname(abs)}.cbz` : join(dirname(abs), `${basename(abs)}.cbz`);
   const out = resolve(String(flag('-o', '--output') ?? defaultOut));
   if (out === abs) throw new Error('El CBZ de salida no puede ser el mismo que la entrada.');
   if (existsSync(out) && !flags.has('--force') && !flags.has('--dry-run')) throw new Error(`«${out}» ya existe (usa --force para sobrescribirlo).`);
@@ -156,7 +157,10 @@ async function doImport(input: string) {
     if (m.metadata?.series?.title) console.log(`  Serie: ${Object.values(m.metadata.series.title)[0]}`);
     if (m.metadata?.unit) console.log(`  Unidad: ${m.metadata.unit.type} ${m.metadata.unit.number ?? ''}`);
     for (const w of result.warnings) console.log(`  Aviso: ${w}`);
-    if (m.pages.some((p) => p.texts?.length)) console.log(`  ${m.pages.reduce((n, p) => n + (p.panels?.length ?? 0), 0)} viñetas, ${m.pages.reduce((n, p) => n + (p.texts?.length ?? 0), 0)} regiones de texto, traducciones: ${(m.translations ?? []).map((t) => `${t.id} (${t.lettering === 'image' ? 'imagen' : 'texto'})`).join(', ')}`);
+    const nPanels = m.pages.reduce((n, p) => n + (p.panels?.length ?? 0), 0);
+    const nTexts = m.pages.reduce((n, p) => n + (p.texts?.length ?? 0), 0);
+    const tr = (m.translations ?? []).map((t) => `${t.id} (${t.lettering === 'image' ? 'imagen' : 'texto'})`).join(', ');
+    if (m.metadata?.layout !== 'scrolled' && (nPanels || nTexts)) console.log(`  ${nPanels} viñetas, ${nTexts} regiones de texto${tr ? `, traducciones: ${tr}` : ''}`);
     if (!flags.has('--dry-run')) await writeCbzFile(out, m, result.files, result.extra);
   } finally {
     await result.close();

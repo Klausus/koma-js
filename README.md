@@ -97,6 +97,17 @@ El importador:
 
 Lo que Koma 0.1 todavía no recoge (marcado dentro del texto, notas, saltos, transiciones, hoja de estilo CSS) se avisa en lugar de perderse en silencio. Con el ejemplo oficial de ACBF, *Craphound* (24 páginas, 151 viñetas, 546 zonas de texto en dos idiomas), el resultado valida sin errores ni avisos. Se probó en local, porque su licencia no comercial impide incluirlo.
 
+### Divina
+
+`koma import` también reconoce una publicación **Divina** (Readium): una carpeta o un CBZ con `manifest.json`, un `.divina` o el propio `manifest.json`. Convierte:
+
+- `readingOrder` en páginas, con el tamaño real de cada imagen, `side` y la portada;
+- título, identificador, serie y número, traductor como procedencia, sentido de lectura y tira vertical (`layout: "scrolled"`);
+- el índice (`toc`), aplanado a sus entradas finales porque Koma 0.1 no anida;
+- los documentos **Guided Navigation**: viñetas (`panel`) y bocadillos (`speechBubble`, `sound`...) con `#xywh` en porcentaje o en píxeles, y su texto en cada idioma.
+
+Si el orden natural de los nombres no es el de lectura, las páginas se renombran. Lo que Koma 0.1 no recoge (descripciones de accesibilidad, textos sin posición, audio, imágenes alternativas, transiciones) se avisa. Con el ejemplo de cómic accesible de Readium (*Pepper&Carrot*, 8 páginas, 29 viñetas) el resultado valida sin errores ni avisos.
+
 ### Webtoon (tira vertical)
 
 ```ts
@@ -165,6 +176,7 @@ Mi tomo.cbz
 | `book.strip()` + `stripY()` | Disposición de la tira vertical y posición de cada forma (spec §6.5). |
 | `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). |
 | `importAcbf(files)`, `parseXml` | Importador de ACBF y lector de XML mínimo (universales). |
+| `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |

@@ -18,6 +18,7 @@ import { imageInfo } from './imagesize.ts';
 import { decodePng, type Decoder } from './pixels.ts';
 import { importWebtoon, type WebtoonOptions } from './webtoon.ts';
 import { importAcbf } from './acbf.ts';
+import { findDivinaManifest, importDivina } from './divina.ts';
 
 /** Fichero en disco leído por partes. Hay que cerrarlo (`close`) al terminar. */
 export async function fileSource(path: string): Promise<RandomAccessSource> {
@@ -148,7 +149,8 @@ async function withInput(path: string, fn: (files: InputFile[]) => Promise<Impor
 
 /**
  * Importa una carpeta de imágenes, un CBZ o un CBR sin koma.json (cómic o manga, por páginas).
- * Si contiene un libro ACBF (.acbf), o la ruta es un .acbf, se importa con sus viñetas y textos.
+ * Si contiene un libro ACBF (.acbf) o una publicación Divina (manifest.json), o la ruta es un .acbf,
+ * un .divina o un manifest.json, se importa con sus viñetas y textos.
  */
 export async function importPath(path: string, opts: ImportOptions = {}): Promise<PathImport> {
   if (/\.acbf$/i.test(path)) {
@@ -164,7 +166,13 @@ export async function importPath(path: string, opts: ImportOptions = {}): Promis
     }
     return { ...(await importAcbf(files, opts)), close: async () => {} };
   }
-  return withInput(path, (files) => (files.some((f) => /\.acbf$/i.test(f.name)) ? importAcbf(files, opts) : importImages(files, opts)));
+  // manifest.json de Divina suelto: se importa su carpeta.
+  if (/(^|[\\/])manifest\.json$/i.test(path)) path = dirname(path);
+  return withInput(path, async (files) => {
+    if (files.some((f) => /\.acbf$/i.test(f.name))) return importAcbf(files, opts);
+    if (await findDivinaManifest(files)) return importDivina(files, opts);
+    return importImages(files, opts);
+  });
 }
 
 /** Decodificador para Node: PNG (propio) y JPEG (jpeg-js), con límites de tamaño. */

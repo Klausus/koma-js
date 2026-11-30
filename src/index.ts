@@ -27,6 +27,8 @@ export type { WebtoonOptions, DetectionOptions, StripPanel } from './webtoon.ts'
 export { decodePng } from './pixels.ts';
 export { importAcbf } from './acbf.ts';
 export type { AcbfImportResult } from './acbf.ts';
+export { importDivina, isDivinaManifest, findDivinaManifest, parseXywh } from './divina.ts';
+export type { DivinaImportResult } from './divina.ts';
 export { parseXml, child, childrenOf, textOf, XmlError } from './xml.ts';
 export type { XmlElement } from './xml.ts';
 export type { Pixels, Decoder } from './pixels.ts';

@@ -66,6 +66,16 @@ export function parseBookmark(text: string): { type: string; number?: string } {
   return { type: 'other' };
 }
 
+/** Ruta relativa resuelta dentro del archivo; undefined si se sale de él. */
+export function resolvePath(base: string, href: string): string | undefined {
+  const parts = base ? base.split('/') : [];
+  for (const seg of href.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') { if (!parts.length) return undefined; parts.pop(); } else parts.push(seg);
+  }
+  return parts.join('/');
+}
+
 /** Basura que añaden los sistemas operativos al comprimir. */
 export function isJunk(name: string): boolean {
   return name.startsWith('__MACOSX/') || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(name) || /(^|\/)\._/.test(name);
