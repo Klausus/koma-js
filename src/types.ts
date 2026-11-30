@@ -49,7 +49,11 @@ export interface TranslationRef {
 
 export interface Panel { id: string; shape: Shape }
 
-export interface TextStyle { background?: string; color?: string }
+export interface TextStyle {
+  /** Color #RRGGBB, o "none": sin relleno, el texto se pinta sobre la imagen. */
+  background?: string;
+  color?: string;
+}
 
 export interface TextRegion {
   id: string;

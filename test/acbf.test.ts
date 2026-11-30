@@ -103,7 +103,7 @@ test('ACBF dentro de un CBZ: viñetas, regiones, idiomas, índice y metadatos', 
   assert.deepEqual(p1.texts?.[0].style, { background: '#FFFFEE' }, 'color de la capa');
   assert.deepEqual(p1.texts?.[1].style, { background: '#FFFFEE', color: '#FFFFFF' }, 'texto invertido');
   assert.equal(p1.texts?.[2].rotation, 15);
-  assert.equal(p1.texts?.[3].style, undefined, 'transparente: sin fondo');
+  assert.deepEqual(p1.texts?.[3].style, { background: 'none' }, 'transparente: sin fondo');
 
   const book = await openKoma(new Uint8Array((await import('node:fs')).readFileSync(out)));
   const en = await book.translation('en');
@@ -121,7 +121,7 @@ test('ACBF dentro de un CBZ: viñetas, regiones, idiomas, índice y metadatos', 
     ['ch-2', 'chapter', '2', 'p2', 'p2', { en: 'Chapter 2' }],
   ]);
   const w = imp.warnings.join(' | ');
-  for (const re of [/marcado interno/, /notas/, /salto/, /transición/, /transparentes/, /hoja de estilo/]) assert.match(w, re);
+  for (const re of [/marcado interno/, /notas/, /salto/, /transición/, /hoja de estilo/]) assert.match(w, re);
   assert.ok(imp.files.some((f) => f.name === 'libro.acbf'), 'el .acbf se conserva para los visores ACBF');
 });
 

@@ -91,7 +91,7 @@ El importador:
 
 - viñetas y zonas de texto, de píxeles a coordenadas normalizadas (rectángulos si son cuatro esquinas alineadas, polígonos si no);
 - capas de texto por idioma: `show="False"` pasa a rotulado en la imagen y `show="True"` a texto pintado por el lector. Las zonas con el mismo polígono en varios idiomas se fusionan en una región;
-- tipos de texto (`commentary` → `caption`, `sound` → `sfx`...), colores de fondo heredados, texto invertido y rotación;
+- tipos de texto (`commentary` → `caption`, `sound` → `sfx`...), colores de fondo heredados, zonas transparentes (`style.background: "none"`), texto invertido y rotación;
 - títulos de página como índice, serie y número, traductores como procedencia, y la etiqueta no estándar `<reading-direction>`;
 - imágenes incrustadas en base64, que se extraen como ficheros.
 

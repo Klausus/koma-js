@@ -161,7 +161,7 @@ export async function importAcbf(input: InputFile[], opts: ImportOptions = {}): 
   const texts = new Map<string, Record<string, string>>(refs.map((r) => [r.id, {}]));
   const pageTitles: { pageId: string; titles: LocalizedText }[] = [];
   const clamped = { n: 0 };
-  let markup = 0, transparent = 0, references = 0, jumps = 0, transitions = 0;
+  let markup = 0, references = 0, jumps = 0, transitions = 0;
   const bodyBg = body?.attrs.bgcolor;
 
   for (const [k, pe] of pageEls.entries()) {
@@ -193,7 +193,7 @@ export async function importAcbf(input: InputFile[], opts: ImportOptions = {}): 
           const type = ta.attrs.type ?? 'speech';
           const bg = [ta.attrs.bgcolor, layer.attrs.bgcolor, pe.attrs.bgcolor, bodyBg].find(isHex);
           const style: TextRegion['style'] = {};
-          if ((ta.attrs.transparent ?? '').toLowerCase() === 'true') transparent++;
+          if ((ta.attrs.transparent ?? '').toLowerCase() === 'true') style.background = 'none';
           else if (bg) style.background = bg.toUpperCase();
           if ((ta.attrs.inverted ?? '').toLowerCase() === 'true') { style.color = '#FFFFFF'; style.background ??= '#000000'; }
           const [cx, cy] = centroid(shape);
@@ -293,7 +293,6 @@ export async function importAcbf(input: InputFile[], opts: ImportOptions = {}): 
   if (references) warnings.push(`${references} enlace(s) a notas (<references>) no se importan (extensión notes, futura).`);
   if (jumps) warnings.push(`${jumps} salto(s) (<jump>) no se importan (extensión branching, futura).`);
   if (transitions) warnings.push(`${transitions} transición(es) de página no se importan (extensión motion, futura).`);
-  if (transparent) warnings.push(`${transparent} zona(s) de texto transparentes (sin fondo): Koma 0.1 no puede expresar "sin fondo"; se importan sin color de fondo.`);
   if (clamped.n) warnings.push(`${clamped.n} punto(s) de viñetas o textos fuera de la imagen se han ajustado al borde.`);
   if (child(root, 'style')) warnings.push('La hoja de estilo CSS de ACBF no se importa: en Koma el lector decide la tipografía (spec §4.7).');
 
