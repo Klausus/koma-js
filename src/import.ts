@@ -84,15 +84,15 @@ export function resolvePath(base: string, href: string): string | undefined {
 }
 
 /**
- * Marca como doble página (spread) las páginas que miden al menos 1,75 veces el ancho de una página
- * normal del libro (mediana de las verticales). Si la mayoría de las páginas son apaisadas, la obra
- * es de formato apaisado (diapositivas, tiras) y no se marca ninguna.
+ * Marca como doble página (spread) las páginas apaisadas que miden al menos 1,75 veces el ancho de
+ * una página normal del libro (mediana de las verticales). Si la mayoría de las páginas son
+ * apaisadas, la obra es de formato apaisado (diapositivas, tiras) y no se marca ninguna.
  */
 export function markSpreads(pages: Page[]): void {
   const portrait = pages.filter((p) => p.height >= p.width).map((p) => p.width / p.height).sort((a, b) => a - b);
   if (!portrait.length || portrait.length < pages.length / 2) return;
   const normal = portrait[Math.floor(portrait.length / 2)];
-  for (const p of pages) if (p.width / p.height >= 1.75 * normal) p.spread = true;
+  for (const p of pages) if (p.width > p.height && p.width / p.height >= 1.75 * normal) p.spread = true;
 }
 
 /** Basura que añaden los sistemas operativos al comprimir. */

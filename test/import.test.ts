@@ -249,4 +249,8 @@ test('dobles páginas: el doble de ancho que una página normal, y nunca en obra
   const slides = [page('a', 1920, 1080), page('b', 1920, 1080), page('c', 1000, 1500)];
   markSpreads(slides);
   assert.ok(slides.every((p) => !p.spread), 'obra apaisada: ninguna doble');
+  // Tiras verticales muy altas en el mismo libro: una portada vertical no es una doble página.
+  const strips = [page('cover', 717, 1127), page('a', 720, 3300), page('b', 720, 3550), page('c', 720, 4692)];
+  markSpreads(strips);
+  assert.ok(strips.every((p) => !p.spread), 'una página vertical nunca es doble');
 });

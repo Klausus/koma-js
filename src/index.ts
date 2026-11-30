@@ -31,6 +31,9 @@ export { importDivina, isDivinaManifest, findDivinaManifest, parseXywh } from '.
 export type { DivinaImportResult } from './divina.ts';
 export { importMokuro, isMokuro, volumeUnit } from './mokuro.ts';
 export type { MokuroImportResult } from './mokuro.ts';
+export { importPdf } from './pdfimport.ts';
+export type { PdfImportOptions } from './pdfimport.ts';
+export { PdfDocument, PdfError } from './pdf.ts';
 export { parseXml, child, childrenOf, textOf, XmlError } from './xml.ts';
 export type { XmlElement } from './xml.ts';
 export type { Pixels, Decoder } from './pixels.ts';

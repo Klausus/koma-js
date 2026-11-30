@@ -20,6 +20,7 @@ import { importWebtoon, type WebtoonOptions } from './webtoon.ts';
 import { importAcbf } from './acbf.ts';
 import { findDivinaManifest, importDivina } from './divina.ts';
 import { importMokuro } from './mokuro.ts';
+import { importPdf } from './pdfimport.ts';
 
 /** Fichero en disco leído por partes. Hay que cerrarlo (`close`) al terminar. */
 export async function fileSource(path: string): Promise<RandomAccessSource> {
@@ -180,6 +181,17 @@ export async function importPath(path: string, opts: ImportOptions = {}): Promis
     }
     return { ...(await importAcbf(files, opts)), close: async () => {} };
   }
+  // PDF: páginas-imagen extraídas sin recomprimir; el resto, renderizado con un programa del sistema.
+  if (/\.pdf$/i.test(path)) {
+    const source = await fileSource(path);
+    try {
+      const result = await importPdf(source, { ...opts, render: (k, dpi) => renderPdfPage(path, k, dpi), convert: convertToPng });
+      return { ...result, close: async () => { await source.close?.(); } };
+    } catch (e) {
+      await source.close?.();
+      throw e;
+    }
+  }
   // Mokuro: <volumen>.mokuro junto a la carpeta <volumen>/ o a <volumen>.cbz. Se acepta cualquiera de los dos.
   const mokuro = await findMokuroPair(path);
   if (mokuro) {
@@ -277,6 +289,72 @@ export async function convertToPng(bytes: Uint8Array, ext: string): Promise<Uint
       }
     }
     converterFor.set(ext, null);
+    return undefined;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// --- Renderizado de páginas de PDF ------------------------------------------------------------
+
+/** macOS: PDFKit desde JavaScript for Automation (incluido en el sistema). */
+const PDFKIT_SCRIPT = `ObjC.import('PDFKit'); ObjC.import('AppKit');
+function run(argv) {
+  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+  if (doc.isNil()) return 'ERR';
+  const page = doc.pageAtIndex(Number(argv[1]));
+  if (page.isNil()) return 'ERR';
+  const box = page.boundsForBox($.kPDFDisplayBoxCropBox);
+  const scale = Number(argv[2]) / 72, rot = page.rotation % 180 !== 0;
+  const w = Math.round((rot ? box.size.height : box.size.width) * scale), h = Math.round((rot ? box.size.width : box.size.height) * scale);
+  const img = page.thumbnailOfSizeForBox($.NSMakeSize(w, h), $.kPDFDisplayBoxCropBox);
+  const rep = $.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation);
+  rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({})).writeToFileAtomically(argv[3], true);
+  return 'OK';
+}`;
+
+interface PdfRenderer { name: string; platform?: NodeJS.Platform; run(pdf: string, page: number, dpi: number, out: string, dir: string): Promise<unknown> }
+const PDF_RENDERERS: PdfRenderer[] = [
+  {
+    name: 'pdfkit', platform: 'darwin',
+    run: async (pdf, page, dpi, out, dir) => {
+      const script = join(dir, 'render.js');
+      await writeFile(script, PDFKIT_SCRIPT);
+      const { stdout } = await run('osascript', ['-l', 'JavaScript', script, pdf, String(page), String(dpi), out]);
+      if (!stdout.startsWith('OK')) throw new Error('PDFKit no pudo renderizar la página.');
+    },
+  },
+  { name: 'pdftoppm', run: (pdf, page, dpi, out) => run('pdftoppm', ['-q', '-f', String(page + 1), '-l', String(page + 1), '-r', String(dpi), '-png', '-singlefile', pdf, out.replace(/\.png$/, '')]) },
+  { name: 'mutool', run: (pdf, page, dpi, out) => run('mutool', ['draw', '-q', '-r', String(dpi), '-o', out, pdf, String(page + 1)]) },
+  ...['gs', 'gswin64c', 'gswin32c'].map((cmd): PdfRenderer => ({
+    name: cmd,
+    run: (pdf, page, dpi, out) => run(cmd, ['-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-sDEVICE=png16m', `-r${dpi}`, `-dFirstPage=${page + 1}`, `-dLastPage=${page + 1}`, `-sOutputFile=${out}`, pdf]),
+  })),
+];
+let pdfRenderer: PdfRenderer | null | undefined;
+
+/**
+ * Renderiza una página de un PDF (índice desde 0) a PNG con el primer programa disponible:
+ * PDFKit en macOS (incluido), o pdftoppm (Poppler), mutool (MuPDF) o Ghostscript en cualquier sistema.
+ */
+export async function renderPdfPage(pdf: string, page: number, dpi: number): Promise<Uint8Array | undefined> {
+  if (pdfRenderer === null) return undefined;
+  const dir = await mkdtemp(join(tmpdir(), 'koma-pdf-'));
+  try {
+    const out = join(dir, 'page.png');
+    for (const r of pdfRenderer ? [pdfRenderer] : PDF_RENDERERS.filter((r) => !r.platform || r.platform === process.platform)) {
+      try {
+        await rm(out, { force: true });
+        await r.run(pdf, page, dpi, out, dir);
+        const png = new Uint8Array(await readFile(out));
+        if (imageInfo(png)?.mediaType !== 'image/png') continue;
+        pdfRenderer = r;
+        return png;
+      } catch {
+        if (pdfRenderer) return undefined;
+      }
+    }
+    pdfRenderer = null;
     return undefined;
   } finally {
     await rm(dir, { recursive: true, force: true });

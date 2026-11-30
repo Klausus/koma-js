@@ -18,9 +18,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      # bsdtar para los CBR, y dwebp e ImageMagick para analizar tramos WebP y GIF.
+      # bsdtar para los CBR, dwebp e ImageMagick para analizar tramos WebP y GIF, y pdftoppm (Poppler)
+      # para renderizar páginas de PDF que no son una sola imagen.
       - name: Herramientas del sistema
-        run: sudo apt-get update -q && sudo apt-get install -y -q libarchive-tools webp imagemagick
+        run: sudo apt-get update -q && sudo apt-get install -y -q libarchive-tools webp imagemagick poppler-utils
       - run: npm ci
       - name: Comprobación de tipos
         run: npm run typecheck

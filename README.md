@@ -108,6 +108,25 @@ Lo que Koma 0.1 todavía no recoge (marcado dentro del texto, notas, saltos, tra
 
 Si el orden natural de los nombres no es el de lectura, las páginas se renombran. Lo que Koma 0.1 no recoge (descripciones de accesibilidad, textos sin posición, audio, imágenes alternativas, transiciones) se avisa. Con el ejemplo de cómic accesible de Readium (*Pepper&Carrot*, 8 páginas, 29 viñetas) el resultado valida sin errores ni avisos.
 
+### PDF
+
+Muchos cómics se distribuyen en PDF cuyas páginas son imágenes. `koma import tomo.pdf` las saca **sin recomprimir**:
+
+- **JPEG:** se copian byte a byte como `.jpg`. El CBZ ocupa lo mismo que el PDF.
+- **Imágenes sin pérdida** (Flate, en RGB, gris, paleta, máscaras de 1 bit...): se guardan como PNG. Si ya llevan el filtrado de filas de PNG, se reutilizan sus datos comprimidos tal cual.
+- **Una imagen centrada en una hoja de otra proporción** (un cómic en una hoja A4): se extrae la imagen, sin los márgenes de relleno.
+
+Las páginas que no son una sola imagen (varias imágenes, dibujo vectorial, texto encima, páginas giradas) se **renderizan** con un programa del sistema:
+- macOS: PDFKit, incluido en el sistema;
+- cualquier sistema: `pdftoppm` (Poppler), `mutool` (MuPDF) o Ghostscript.
+
+Sin ninguno, se usa su imagen principal o se omiten, y se avisa. El JPEG 2000 se convierte a PNG como los WebP. También se importan el título, los marcadores del PDF (como índice de capítulos) y el sentido de lectura (`/Direction /R2L`). El lector de PDF es propio y lee:
+- índices clásicos y en flujo (PDF 1.5);
+- objetos comprimidos y actualizaciones incrementales;
+- PDF con el índice roto, que se reconstruye.
+
+Los PDF cifrados no se admiten.
+
 ### Mokuro
 
 Un volumen procesado con [Mokuro](https://github.com/kha-white/mokuro) (OCR de manga) se importa con `koma import "Vol 03.mokuro"` o con la carpeta o el CBZ del volumen si tiene su `.mokuro` al lado. Cada caja de texto pasa a ser una región, y la transcripción va en la traducción rotulada en la imagen (`source.tool: "mokuro <versión>"`), lista para seleccionar, buscar o consultar el diccionario. También se importan serie, tomo e identificadores. Las regiones conservan el orden de Mokuro, cuyo detector ya las ordena para manga japonés, y usan `kind: "other"`, porque el OCR no distingue diálogo, cartela u onomatopeya. La lectura es de derecha a izquierda salvo que `ComicInfo.xml` diga otra cosa.
@@ -188,6 +207,7 @@ Mi tomo.cbz
 | `importAcbf(files)`, `parseXml` | Importador de ACBF y lector de XML mínimo (universales). |
 | `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |
 | `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |
+| `importPdf(source, { render, convert })` | Importador de PDF de páginas-imagen (universal; el renderizado lo aporta quien llama). |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |
