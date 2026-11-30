@@ -131,6 +131,18 @@ Si un CBZ, CBR o carpeta tiene ese JSON al lado (o en `panel_result/`), `koma im
 - Cada página del JSON se asocia por el nombre de su imagen y, si no lo trae, por número (en orden natural, como KOReader).
 - El orden de las viñetas del JSON es el orden de lectura.
 
+### ComicInfo.xml
+
+Cada CBZ que escribe `koma-js` lleva un `ComicInfo.xml` coherente con `koma.json`. Así los lectores que no conocen Koma (Mihon, Komga, Kavita, KOReader…) muestran bien la serie, el título y el número, la portada, las dobles páginas y los capítulos.
+
+- **Qué se escribe:** solo lo que Koma sabe.
+  - `Title`, `Series`, `Volume` o `Number`, `Translator`, `PageCount`, `LanguageISO`, `Manga` (`YesAndRightToLeft`) y `GTIN` (si el identificador es un ISBN);
+  - en `Pages`, la portada, las dobles páginas, un `Bookmark` en el inicio de cada capítulo y el tamaño de cada página.
+
+  No se inventan autores, sinopsis ni géneros.
+- **Si el cómic ya traía un `ComicInfo.xml`:** se conserva tal cual, incluidos campos propios como los `ty:` y `mh:` de Mihon. Solo se actualizan esos campos, en el orden del esquema.
+- **Para no escribirlo:** `--no-comicinfo` (o `comicInfo: false` en `writeCbz`).
+
 ### Imágenes: formato, calidad y tamaño (opcional)
 
 Por defecto, `koma import` copia las imágenes tal cual, sin recomprimir. Si se quiere un CBZ para un dispositivo concreto, se puede forzar el formato, la calidad y el tamaño. Se hace con un preset o a mano, y lo puesto a mano modifica el preset:
@@ -256,6 +268,7 @@ Mi tomo.cbz
 | `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |
 | `importPanelReader(files, json, { loadJson })` | Importador del JSON de viñetas de PanelReader (universal). |
 | `importEpub(files)` | Importador de EPUB de cómic (universal). |
+| `buildComicInfo(manifest, translations, existing?)` | ComicInfo.xml coherente con koma.json (lo usa `writeCbz`). |
 | `importPdf(source, { render, convert })` | Importador de PDF de páginas-imagen (universal; el renderizado lo aporta quien llama). |
 | `transformImages(result, opts)`, `PRESETS`, `resizeArea` | Transformación opcional de las imágenes (universal; los codificadores los aporta quien llama). En Node: `transformPath`, `nodeEncoder`. |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |

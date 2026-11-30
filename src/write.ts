@@ -6,7 +6,8 @@
 // comprimida se verifica (descomprimiendo y comparando el CRC) antes de escribirla.
 import { deflateSync, inflateSync, strToU8 } from 'fflate';
 import type { InputFile } from './import.ts';
-import type { Manifest } from './types.ts';
+import { buildComicInfo } from './comicinfo-write.ts';
+import type { Manifest, TranslationFile } from './types.ts';
 import { crc32 } from './zip.ts';
 
 /** Recibe los trozos del ZIP en orden. */
@@ -17,6 +18,11 @@ export interface WriteOptions {
   date?: Date;
   /** Forzar ZIP64 aunque no haga falta (para pruebas). */
   forceZip64?: boolean;
+  /**
+   * Escribir un ComicInfo.xml coherente con koma.json, para los lectores que no conocen Koma. Si el
+   * cómic ya traía uno, se conserva y solo se actualizan los campos que Koma conoce. Por defecto, sí.
+   */
+  comicInfo?: boolean;
 }
 
 const ALREADY_COMPRESSED = /\.(jpe?g|png|webp|gif|avif|jxl|zip|cbz|mp3|ogg|opus|m4a)$/i;
@@ -89,6 +95,14 @@ export async function writeCbz(
   await add('koma.json', json(manifest));
   for (const e of extra) await add(e.name, json(e.data));
   const written = new Set(['koma.json', ...extra.map((e) => e.name)]);
+  if (opts.comicInfo !== false) {
+    const original = files.find((f) => f.name.toLowerCase() === 'comicinfo.xml');
+    const existing = original ? new TextDecoder().decode(await original.read()) : undefined;
+    const translations = extra.map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
+    const name = original?.name ?? 'ComicInfo.xml';
+    await add(name, strToU8(buildComicInfo(manifest, translations, existing)));
+    written.add(name);
+  }
   for (const f of files) {
     if (written.has(f.name)) continue;
     written.add(f.name);

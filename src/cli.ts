@@ -39,6 +39,8 @@ import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
            --no-panels          Con --webtoon: no detectar viñetas
            --dry-run            Mostrar el resultado sin escribir nada
            --force              Sobrescribir el CBZ de salida si ya existe
+           --no-comicinfo       No escribir ComicInfo.xml (por defecto se escribe uno coherente
+                                con koma.json, o se actualiza el que traiga el cómic)
 
          Imágenes (opcional; por defecto se copian tal cual, sin recomprimir):
            --preset <nombre>    tablet       JPEG 90, alto máx. 2560 px (webtoon: ancho máx. 1440)
@@ -221,7 +223,7 @@ async function doImport(input: string) {
     }
     if (!flags.has('--dry-run')) {
       try {
-        await writeCbzFile(out, m, result.files, result.extra);
+        await writeCbzFile(out, m, result.files, result.extra, { comicInfo: !flags.has('--no-comicinfo') });
       } catch (e) {
         await rm(out, { force: true });
         throw e;

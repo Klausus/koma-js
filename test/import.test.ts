@@ -87,7 +87,7 @@ test('el CBZ escrito tiene koma.json primero e imágenes sin recomprimir (spec �
   const { manifest } = await importImages(files, { readingDirection: 'ltr' });
   const bytes = await writeCbzBytes(manifest, files);
   const zip = await ZipReader.open(bytesSource(bytes));
-  assert.deepEqual(zip.names(), ['koma.json', '001.png', 'notas.txt']);
+  assert.deepEqual(zip.names(), ['koma.json', 'ComicInfo.xml', '001.png', 'notas.txt']);
   assert.equal(zip.entry('001.png')!.method, 0, 'imagen sin recomprimir');
   assert.equal(zip.entry('notas.txt')!.method, 8, 'texto comprimido');
 });
@@ -219,9 +219,9 @@ test('ZIP escrito: legible por nuestro lector, por fflate y por unzip del sistem
   for (const forceZip64 of [false, true]) {
     const bytes = await writeCbzBytes(manifest, files, [{ name: 'koma/es.json', data: { a: 1 } }], { forceZip64 });
     const zip = await ZipReader.open(bytesSource(bytes));
-    assert.deepEqual(zip.names(), ['koma.json', 'koma/es.json', '001.png', 'carpeta/ñandú.txt']);
+    assert.deepEqual(zip.names(), ['koma.json', 'koma/es.json', 'ComicInfo.xml', '001.png', 'carpeta/ñandú.txt']);
     assert.equal(new TextDecoder().decode(await zip.read('carpeta/ñandú.txt')), 'texto con tilde y eñe '.repeat(200));
-    assert.deepEqual(Object.keys(unzipSync(bytes)).sort(), ['001.png', 'carpeta/ñandú.txt', 'koma.json', 'koma/es.json']);
+    assert.deepEqual(Object.keys(unzipSync(bytes)).sort(), ['001.png', 'ComicInfo.xml', 'carpeta/ñandú.txt', 'koma.json', 'koma/es.json']);
     const path = join(tmp(), `zip64-${forceZip64}.cbz`);
     writeFileSync(path, bytes);
     const t = await run('unzip', ['-tq', path]);
