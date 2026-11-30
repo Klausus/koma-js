@@ -33,7 +33,7 @@ export interface ImportOptions {
   unit?: Unit;
   /** Identificador de la publicación. */
   id?: string;
-  /** Marcar como doble página (spread) las imágenes más anchas que altas. Por defecto, sí. */
+  /** Marcar como doble página (spread) las que miden el doble de ancho que una página normal (markSpreads). Por defecto, sí. */
   detectSpreads?: boolean;
 }
 
@@ -83,6 +83,18 @@ export function resolvePath(base: string, href: string): string | undefined {
   return parts.join('/');
 }
 
+/**
+ * Marca como doble página (spread) las páginas que miden al menos 1,75 veces el ancho de una página
+ * normal del libro (mediana de las verticales). Si la mayoría de las páginas son apaisadas, la obra
+ * es de formato apaisado (diapositivas, tiras) y no se marca ninguna.
+ */
+export function markSpreads(pages: Page[]): void {
+  const portrait = pages.filter((p) => p.height >= p.width).map((p) => p.width / p.height).sort((a, b) => a - b);
+  if (!portrait.length || portrait.length < pages.length / 2) return;
+  const normal = portrait[Math.floor(portrait.length / 2)];
+  for (const p of pages) if (p.width / p.height >= 1.75 * normal) p.spread = true;
+}
+
 /** Basura que añaden los sistemas operativos al comprimir. */
 export function isJunk(name: string): boolean {
   return name.startsWith('__MACOSX/') || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(name) || /(^|\/)\._/.test(name);
@@ -130,12 +142,13 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
     }
     const cp = ciPage.get(f);
     const page: Page = { id: `p${pages.length + 1}`, image: f.name, width: info.width, height: info.height };
-    if (cp?.doublePage === true || (opts.detectSpreads !== false && info.width > info.height)) page.spread = true;
+    if (cp?.doublePage === true) page.spread = true;
     if (cp?.type === 'Deleted') warnings.push(`«${f.name}»: ComicInfo.xml la marca como Deleted; se conserva como página.`);
     pages.push(page);
     pageFiles.push(f);
   }
   if (!pages.length) throw new ImportError('Ninguna imagen de página se puede leer.');
+  if (opts.detectSpreads !== false) markSpreads(pages.filter((p, k) => ciPage.get(pageFiles[k])?.doublePage === undefined));
 
   let readingDirection = opts.readingDirection;
   if (!readingDirection) {

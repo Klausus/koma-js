@@ -19,7 +19,7 @@ export type { Box, Extent, StripLayout } from './geometry.ts';
 export { imageInfo, mediaTypeOf, probeImage } from './imagesize.ts';
 export type { ImageInfo } from './imagesize.ts';
 export { parseComicInfo } from './comicinfo.ts';
-export { importImages, isJunk, parseBookmark, ImportError } from './import.ts';
+export { importImages, isJunk, markSpreads, parseBookmark, ImportError } from './import.ts';
 export type { InputFile, ImportOptions, ImportResult } from './import.ts';
 export { writeCbz, writeCbzBytes } from './write.ts';
 export { importWebtoon, detectStripPanels, assignPanels, StripDetector } from './webtoon.ts';

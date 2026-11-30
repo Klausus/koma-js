@@ -3,7 +3,7 @@
 // Admite una carpeta, un .divina o un CBZ con el manifest.json. Universal: navegador y Node.
 import { isSafePath } from './book.ts';
 import { contains } from './geometry.ts';
-import { ImportError, isJunk, parseBookmark, resolvePath, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
+import { ImportError, isJunk, markSpreads, parseBookmark, resolvePath, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
 import { probeImage } from './imagesize.ts';
 import { canonicalLang } from './lang.ts';
 import type { ContentsEntry, LocalizedText, Manifest, Page, Panel, Shape, TextRegion, TranslationFile, TranslationRef, Unit } from './types.ts';
@@ -167,7 +167,6 @@ export async function importDivina(input: InputFile[], opts: ImportOptions = {})
     const props = isObj(item.properties) ? item.properties : {};
     if (layout === 'paged') {
       if (props.page === 'left' || props.page === 'right' || props.page === 'center') page.side = props.page;
-      if (opts.detectSpreads !== false && info.width > info.height) page.spread = true;
     }
     if (props.transitionForward || props.transitionBackward) transitions++;
     for (const k of Object.keys(props)) if (!['page', 'transitionForward', 'transitionBackward'].includes(k)) ignored.add(`properties.${k}`);
@@ -175,6 +174,7 @@ export async function importDivina(input: InputFile[], opts: ImportOptions = {})
     builds.push({ page, file, path: ref.path, panels: [], regions: [] });
   }
   if (!builds.length) throw new ImportError('Ninguna página del readingOrder es una imagen utilizable del archivo.');
+  if (layout === 'paged' && opts.detectSpreads !== false) markSpreads(builds.map((b) => b.page));
   const byPath = new Map(builds.map((b) => [b.path, b]));
 
   // --- Guided Navigation: viñetas y regiones de texto ---

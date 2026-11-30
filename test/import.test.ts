@@ -239,3 +239,14 @@ test('regresión: la fuente que corrompía la compresión en streaming de fflate
   assert.deepEqual(unzipSync(bytes)['Fonts/CaveatBrush-Regular.ttf'], font);
   assert.deepEqual(await (await ZipReader.open(bytesSource(bytes))).read('Fonts/CaveatBrush-Regular.ttf'), font);
 });
+
+test('dobles páginas: el doble de ancho que una página normal, y nunca en obras apaisadas', async () => {
+  const { markSpreads } = await import('../src/index.ts');
+  const page = (id: string, width: number, height: number) => ({ id, image: `${id}.png`, width, height } as { id: string; image: string; width: number; height: number; spread?: boolean });
+  const book = [page('a', 1000, 1500), page('b', 1000, 1500), page('c', 2000, 1500), page('d', 1100, 1000), page('e', 1000, 1500)];
+  markSpreads(book);
+  assert.deepEqual(book.map((p) => !!p.spread), [false, false, true, false, false], 'una página algo apaisada (1,1:1) no es doble');
+  const slides = [page('a', 1920, 1080), page('b', 1920, 1080), page('c', 1000, 1500)];
+  markSpreads(slides);
+  assert.ok(slides.every((p) => !p.spread), 'obra apaisada: ninguna doble');
+});
