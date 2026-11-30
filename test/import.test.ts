@@ -1,7 +1,7 @@
 // Importador: carpeta, CBZ y CBR sin koma.json → CBZ Koma. Cada resultado se valida con el
 // validador de referencia de la especificación (vendor/koma/validator), con imágenes.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -194,4 +194,48 @@ test('números de capítulo repetidos: ids únicos', async () => {
   const ci = '<ComicInfo><Pages><Page Image="0" Bookmark="Capítulo 5"/><Page Image="1" Bookmark="Capítulo 5"/><Page Image="2" Bookmark="Otro"/></Pages></ComicInfo>';
   const r = await importImages([...files, { name: 'ComicInfo.xml', read: async () => strToU8(ci) }], { readingDirection: 'ltr' });
   assert.deepEqual(r.manifest.contents?.map((c) => c.id), ['ch-5', 'ch-5-2', 's3']);
+});
+
+test('un fichero grande comprimido se escribe y se lee con el CRC correcto', async () => {
+  // Texto pseudoaleatorio de ~1,5 MB: obliga a fflate a emitir la salida comprimida en varios trozos.
+  const big = strToU8(Array.from({ length: 60_000 }, (_, k) => `línea ${k} ${(k * 2654435761) % 1000003}`).join('\n'));
+  const files = [{ name: '001.png', read: async () => png(10, 10) }, { name: 'Fonts/fuente.ttf', read: async () => big }];
+  const { manifest } = await importImages(files, { readingDirection: 'ltr' });
+  const bytes = await writeCbzBytes(manifest, files);
+  const zip = await ZipReader.open(bytesSource(bytes));
+  assert.equal(zip.entry('Fonts/fuente.ttf')!.method, 8);
+  assert.deepEqual(await zip.read('Fonts/fuente.ttf'), big); // comprueba también el CRC
+  const { unzipSync } = await import('fflate');
+  assert.deepEqual(unzipSync(bytes)['Fonts/fuente.ttf'], big);
+});
+
+test('ZIP escrito: legible por nuestro lector, por fflate y por unzip del sistema, también en ZIP64', async () => {
+  const files = [
+    { name: '001.png', read: async () => png(30, 40) },
+    { name: 'carpeta/ñandú.txt', read: async () => strToU8('texto con tilde y eñe '.repeat(200)) },
+  ];
+  const { manifest } = await importImages(files, { readingDirection: 'ltr' });
+  const { unzipSync } = await import('fflate');
+  for (const forceZip64 of [false, true]) {
+    const bytes = await writeCbzBytes(manifest, files, [{ name: 'koma/es.json', data: { a: 1 } }], { forceZip64 });
+    const zip = await ZipReader.open(bytesSource(bytes));
+    assert.deepEqual(zip.names(), ['koma.json', 'koma/es.json', '001.png', 'carpeta/ñandú.txt']);
+    assert.equal(new TextDecoder().decode(await zip.read('carpeta/ñandú.txt')), 'texto con tilde y eñe '.repeat(200));
+    assert.deepEqual(Object.keys(unzipSync(bytes)).sort(), ['001.png', 'carpeta/ñandú.txt', 'koma.json', 'koma/es.json']);
+    const path = join(tmp(), `zip64-${forceZip64}.cbz`);
+    writeFileSync(path, bytes);
+    const t = await run('unzip', ['-tq', path]);
+    assert.match(t.stdout, /No errors detected/, `unzip -t (ZIP64: ${forceZip64})`);
+  }
+});
+
+test('regresión: la fuente que corrompía la compresión en streaming de fflate se escribe bien', async () => {
+  // Con fflate 0.8.3, Zip + ZipDeflate (nivel ≥ 6) corrompía este fichero ("invalid distance").
+  const font = new Uint8Array(readFileSync(join(FIXTURES, 'CaveatBrush-Regular.ttf')));
+  const files = [{ name: '001.png', read: async () => png(10, 10) }, { name: 'Fonts/CaveatBrush-Regular.ttf', read: async () => font }];
+  const { manifest } = await importImages(files, { readingDirection: 'ltr' });
+  const bytes = await writeCbzBytes(manifest, files);
+  const { unzipSync } = await import('fflate');
+  assert.deepEqual(unzipSync(bytes)['Fonts/CaveatBrush-Regular.ttf'], font);
+  assert.deepEqual(await (await ZipReader.open(bytesSource(bytes))).read('Fonts/CaveatBrush-Regular.ttf'), font);
 });

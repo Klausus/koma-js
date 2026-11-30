@@ -4,6 +4,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
 ## [Sin publicar]
 
+### Corregido
+
+- `writeCbz` escribe el ZIP por su cuenta: la compresión en streaming de fflate 0.8.3 (`Zip` + `ZipDeflate`, nivel ≥ 6) corrompía algunos ficheros (lo detectó una fuente tipográfica real). Cada entrada comprimida se verifica antes de escribirla; tamaños y CRC van en la cabecera local (sin descriptores de datos) y se admite ZIP64.
+
 ### Importador
 
 - `importImages` / `importPath`: carpeta de imágenes, CBZ o CBR sin `koma.json` → CBZ Koma de cómic o manga (`ltr`/`rtl`), con orden natural, tamaño real de cada página, detección de dobles páginas, metadatos de `ComicInfo.xml` y limpieza de basura de sistema. El CBR solo se usa como entrada (extracción con bsdtar, 7-Zip o unrar).
@@ -12,6 +16,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 - Índice de capítulos (`contents`) desde los marcadores `Bookmark` de `ComicInfo.xml`, con ids estables (`ch-12`, `ep-3`), portada (`FrontCover`) y `DoublePage`. Las páginas `Deleted` se conservan con aviso.
 - Importador de webtoon (`importWebtoon`, `importWebtoonPath`, `koma import --webtoon`): tramos intactos, `layout: "scrolled"` y viñetas detectadas por los huecos uniformes a lo largo de la tira, con desbordamiento entre tramos (spec §6.5.1) o, si los anchos difieren, viñetas partidas con aviso.
 - Decodificador PNG propio (`decodePng`) y JPEG con jpeg-js en Node.
+- Importador ACBF (`importAcbf`; automático en `importPath` y `koma import`): viñetas, zonas de texto multidioma fusionadas por polígono, tipos, colores, inversión, rotación, títulos de página como índice, serie, traductores, `<reading-direction>` e imágenes en base64. Avisa de lo que Koma 0.1 no recoge. Probado en local con *Craphound*, el ejemplo oficial de ACBF.
+- Lector de XML mínimo (`parseXml`), sin expansión de entidades del documento.
 - Detección afinada tras probarla en local con webtoons comerciales (no incluidos): streaming (`StripDetector`, memoria acotada), huecos solo del color de fondo de la tira y sin píxeles sueltos (bocadillos enteros, fondos lisos), unión de las líneas de una cartela, e índice desde subcarpetas (`Capítulo 01/` → `ch-1`). Números de capítulo normalizados en todos los importadores.
 - Las pruebas validan cada resultado con el validador de referencia de la especificación (`koma-validate`, desde el submódulo).
 

@@ -35,6 +35,8 @@ export interface ImportResult {
   /** Ficheros que irán al CBZ, además de koma.json (sin la basura de sistema). */
   files: InputFile[];
   warnings: string[];
+  /** Ficheros JSON adicionales del CBZ (p. ej. traducciones: koma/<id>.json). */
+  extra?: { name: string; data: unknown }[];
 }
 
 export class ImportError extends Error {}

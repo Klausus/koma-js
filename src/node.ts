@@ -10,13 +10,14 @@ import { tmpdir } from 'node:os';
 import { relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { importImages, ImportError, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
-import { writeCbz, type Sink } from './write.ts';
+import { writeCbz, type Sink, type WriteOptions } from './write.ts';
 import type { Manifest } from './types.ts';
 import { ZipReader } from './zip.ts';
 import jpeg from 'jpeg-js';
 import { imageInfo } from './imagesize.ts';
 import { decodePng, type Decoder } from './pixels.ts';
 import { importWebtoon, type WebtoonOptions } from './webtoon.ts';
+import { importAcbf } from './acbf.ts';
 
 /** Fichero en disco leído por partes. Hay que cerrarlo (`close`) al terminar. */
 export async function fileSource(path: string): Promise<RandomAccessSource> {
@@ -145,9 +146,25 @@ async function withInput(path: string, fn: (files: InputFile[]) => Promise<Impor
   }
 }
 
-/** Importa una carpeta de imágenes, un CBZ o un CBR sin koma.json (cómic o manga, por páginas). */
-export function importPath(path: string, opts: ImportOptions = {}): Promise<PathImport> {
-  return withInput(path, (files) => importImages(files, opts));
+/**
+ * Importa una carpeta de imágenes, un CBZ o un CBR sin koma.json (cómic o manga, por páginas).
+ * Si contiene un libro ACBF (.acbf), o la ruta es un .acbf, se importa con sus viñetas y textos.
+ */
+export async function importPath(path: string, opts: ImportOptions = {}): Promise<PathImport> {
+  if (/\.acbf$/i.test(path)) {
+    // .acbf suelto: el documento y las imágenes que referencia junto a él.
+    const dir = dirname(path);
+    const xml = await readFile(path, 'utf8');
+    const hrefs = [...xml.matchAll(/href\s*=\s*"([^"#][^"]*)"/g)].map((m) => decodeURIComponent(m[1])).filter((h) => !/^[a-z][a-z0-9+.-]*:/i.test(h));
+    const files: InputFile[] = [{ name: basename(path), read: async () => new Uint8Array(await readFile(path)) }];
+    for (const h of new Set(hrefs)) {
+      const full = join(dir, h);
+      if (relative(dir, full).startsWith('..')) continue;
+      try { if ((await stat(full)).isFile()) files.push({ name: h, read: async () => new Uint8Array(await readFile(full)) }); } catch { /* falta: lo avisa el importador */ }
+    }
+    return { ...(await importAcbf(files, opts)), close: async () => {} };
+  }
+  return withInput(path, (files) => (files.some((f) => /\.acbf$/i.test(f.name)) ? importAcbf(files, opts) : importImages(files, opts)));
 }
 
 /** Decodificador para Node: PNG (propio) y JPEG (jpeg-js), con límites de tamaño. */
@@ -172,11 +189,11 @@ export function importWebtoonPath(path: string, opts: WebtoonOptions & { panels?
 }
 
 /** Escribe un CBZ en disco en streaming. */
-export async function writeCbzFile(path: string, manifest: Manifest, files: InputFile[], extra?: { name: string; data: unknown }[]): Promise<void> {
+export async function writeCbzFile(path: string, manifest: Manifest, files: InputFile[], extra?: { name: string; data: unknown }[], opts?: WriteOptions): Promise<void> {
   const out = createWriteStream(path);
   const sink: Sink = (chunk) => new Promise<void>((res, rej) => out.write(chunk, (err) => (err ? rej(err) : res())));
   try {
-    await writeCbz(manifest, files, sink, extra);
+    await writeCbz(manifest, files, sink, extra, opts);
   } finally {
     await new Promise<void>((res) => out.end(res));
   }

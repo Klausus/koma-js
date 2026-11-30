@@ -85,6 +85,18 @@ El importador:
 - descarta la basura de sistema (`__MACOSX`, `.DS_Store`, `Thumbs.db`...);
 - escribe `koma.json` como primera entrada y las imágenes **sin recomprimir**.
 
+### ACBF
+
+`koma import` reconoce un libro **ACBF** (un `.acbf` suelto, o un CBZ o carpeta que lo contenga) y lo convierte con todo su contenido:
+
+- viñetas y zonas de texto, de píxeles a coordenadas normalizadas (rectángulos si son cuatro esquinas alineadas, polígonos si no);
+- capas de texto por idioma: `show="False"` pasa a rotulado en la imagen y `show="True"` a texto pintado por el lector. Las zonas con el mismo polígono en varios idiomas se fusionan en una región;
+- tipos de texto (`commentary` → `caption`, `sound` → `sfx`...), colores de fondo heredados, texto invertido y rotación;
+- títulos de página como índice, serie y número, traductores como procedencia, y la etiqueta no estándar `<reading-direction>`;
+- imágenes incrustadas en base64, que se extraen como ficheros.
+
+Lo que Koma 0.1 todavía no recoge (marcado dentro del texto, notas, saltos, transiciones, hoja de estilo CSS) se avisa en lugar de perderse en silencio. Con el ejemplo oficial de ACBF, *Craphound* (24 páginas, 151 viñetas, 546 zonas de texto en dos idiomas), el resultado valida sin errores ni avisos. Se probó en local, porque su licencia no comercial impide incluirlo.
+
 ### Webtoon (tira vertical)
 
 ```ts
@@ -152,6 +164,7 @@ Mi tomo.cbz
 | `book.title(id?)`, `book.contents` | Título en una traducción e índice de capítulos. |
 | `book.strip()` + `stripY()` | Disposición de la tira vertical y posición de cada forma (spec §6.5). |
 | `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). |
+| `importAcbf(files)`, `parseXml` | Importador de ACBF y lector de XML mínimo (universales). |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |

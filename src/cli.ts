@@ -7,7 +7,7 @@ import type { Unit } from './types.ts';
 
 const HELP = `Uso:
   koma info <archivo.cbz> [--lang <idiomas>] [--json]
-  koma import <carpeta|archivo.cbz|archivo.cbr> [opciones]
+  koma import <carpeta|archivo.cbz|archivo.cbr|libro.acbf> [opciones]
 
 info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección de lectura,
          páginas, viñetas, regiones de texto y traducciones, y cuál se elegiría.
@@ -17,6 +17,8 @@ info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección d
 import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
          Acepta una carpeta de imágenes, un CBZ o un CBR (el CBR solo se lee: el
          resultado siempre es un CBZ). Las páginas van en orden natural de nombre.
+         Si la entrada contiene un libro ACBF (.acbf), se importan sus viñetas, textos
+         e idiomas.
            -o, --output <f>     CBZ de salida. Por defecto: <carpeta>.cbz, <nombre>.cbz
                                 para un CBR, o <nombre>.koma.cbz para un CBZ
            --ltr | --rtl        Dirección de lectura (si no, se toma de ComicInfo.xml
@@ -154,7 +156,8 @@ async function doImport(input: string) {
     if (m.metadata?.series?.title) console.log(`  Serie: ${Object.values(m.metadata.series.title)[0]}`);
     if (m.metadata?.unit) console.log(`  Unidad: ${m.metadata.unit.type} ${m.metadata.unit.number ?? ''}`);
     for (const w of result.warnings) console.log(`  Aviso: ${w}`);
-    if (!flags.has('--dry-run')) await writeCbzFile(out, m, result.files);
+    if (m.pages.some((p) => p.texts?.length)) console.log(`  ${m.pages.reduce((n, p) => n + (p.panels?.length ?? 0), 0)} viñetas, ${m.pages.reduce((n, p) => n + (p.texts?.length ?? 0), 0)} regiones de texto, traducciones: ${(m.translations ?? []).map((t) => `${t.id} (${t.lettering === 'image' ? 'imagen' : 'texto'})`).join(', ')}`);
+    if (!flags.has('--dry-run')) await writeCbzFile(out, m, result.files, result.extra);
   } finally {
     await result.close();
   }
