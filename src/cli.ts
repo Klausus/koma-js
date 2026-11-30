@@ -7,7 +7,7 @@ import type { Unit } from './types.ts';
 
 const HELP = `Uso:
   koma info <archivo.cbz> [--lang <idiomas>] [--json]
-  koma import <carpeta|archivo.cbz|archivo.cbr|libro.acbf|libro.divina> [opciones]
+  koma import <carpeta|archivo.cbz|archivo.cbr|libro.acbf|libro.divina|volumen.mokuro> [opciones]
 
 info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección de lectura,
          páginas, viñetas, regiones de texto y traducciones, y cuál se elegiría.
@@ -18,9 +18,11 @@ import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
          Acepta una carpeta de imágenes, un CBZ o un CBR (el CBR solo se lee: el
          resultado siempre es un CBZ). Las páginas van en orden natural de nombre.
          Si la entrada contiene un libro ACBF (.acbf) o una publicación Divina
-         (manifest.json, .divina), se importan sus viñetas, textos e idiomas.
+         (manifest.json, .divina), se importan sus viñetas, textos e idiomas. Con un
+         .mokuro (o un volumen con su .mokuro al lado), las regiones y el texto del OCR.
            -o, --output <f>     CBZ de salida. Por defecto: <carpeta>.cbz, <nombre>.cbz
                                 para un CBR o .divina, o <nombre>.koma.cbz para un CBZ
+                                o un .mokuro
            --ltr | --rtl        Dirección de lectura (si no, se toma de ComicInfo.xml
                                 o se asume izquierda a derecha)
            --lang <idioma>      Idioma rotulado en las imágenes (BCP 47, p. ej. ja)
@@ -121,10 +123,12 @@ async function doImport(input: string) {
   const isCbz = /\.cbz$/i.test(abs);
   const defaultOut = isCbz
     ? abs.replace(/\.cbz$/i, '.koma.cbz')
+    : /\.mokuro$/i.test(abs) ? abs.replace(/\.mokuro$/i, '.koma.cbz')
     : /\.(cbr|rar|divina)$/i.test(abs) ? abs.replace(/\.(cbr|rar|divina)$/i, '.cbz')
     : /(^|[\\/])manifest\.json$/i.test(abs) ? `${dirname(abs)}.cbz` : join(dirname(abs), `${basename(abs)}.cbz`);
   const out = resolve(String(flag('-o', '--output') ?? defaultOut));
   if (out === abs) throw new Error('El CBZ de salida no puede ser el mismo que la entrada.');
+  if (/\.mokuro$/i.test(abs) && ['.cbz', '.zip'].some((e) => out === abs.replace(/\.mokuro$/i, e))) throw new Error('El CBZ de salida no puede ser el volumen de Mokuro que se está leyendo.');
   if (existsSync(out) && !flags.has('--force') && !flags.has('--dry-run')) throw new Error(`«${out}» ya existe (usa --force para sobrescribirlo).`);
 
   let unit: Unit | undefined;

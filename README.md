@@ -108,6 +108,10 @@ Lo que Koma 0.1 todavía no recoge (marcado dentro del texto, notas, saltos, tra
 
 Si el orden natural de los nombres no es el de lectura, las páginas se renombran. Lo que Koma 0.1 no recoge (descripciones de accesibilidad, textos sin posición, audio, imágenes alternativas, transiciones) se avisa. Con el ejemplo de cómic accesible de Readium (*Pepper&Carrot*, 8 páginas, 29 viñetas) el resultado valida sin errores ni avisos.
 
+### Mokuro
+
+Un volumen procesado con [Mokuro](https://github.com/kha-white/mokuro) (OCR de manga) se importa con `koma import "Vol 03.mokuro"` o con la carpeta o el CBZ del volumen si tiene su `.mokuro` al lado. Cada caja de texto pasa a ser una región, y la transcripción va en la traducción rotulada en la imagen (`source.tool: "mokuro <versión>"`), lista para seleccionar, buscar o consultar el diccionario. También se importan serie, tomo e identificadores. Las regiones conservan el orden de Mokuro y usan `kind: "other"`, porque el OCR no distingue diálogo, cartela u onomatopeya.
+
 ### Webtoon (tira vertical)
 
 ```ts
@@ -177,6 +181,7 @@ Mi tomo.cbz
 | `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). |
 | `importAcbf(files)`, `parseXml` | Importador de ACBF y lector de XML mínimo (universales). |
 | `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |
+| `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |

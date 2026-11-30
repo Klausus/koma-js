@@ -19,6 +19,7 @@ import { decodePng, type Decoder } from './pixels.ts';
 import { importWebtoon, type WebtoonOptions } from './webtoon.ts';
 import { importAcbf } from './acbf.ts';
 import { findDivinaManifest, importDivina } from './divina.ts';
+import { importMokuro } from './mokuro.ts';
 
 /** Fichero en disco leído por partes. Hay que cerrarlo (`close`) al terminar. */
 export async function fileSource(path: string): Promise<RandomAccessSource> {
@@ -150,7 +151,8 @@ async function withInput(path: string, fn: (files: InputFile[]) => Promise<Impor
 /**
  * Importa una carpeta de imágenes, un CBZ o un CBR sin koma.json (cómic o manga, por páginas).
  * Si contiene un libro ACBF (.acbf) o una publicación Divina (manifest.json), o la ruta es un .acbf,
- * un .divina o un manifest.json, se importa con sus viñetas y textos.
+ * un .divina o un manifest.json, se importa con sus viñetas y textos. Si es un .mokuro, o un volumen
+ * con su .mokuro al lado, se importan las regiones de texto y la transcripción de Mokuro.
  */
 export async function importPath(path: string, opts: ImportOptions = {}): Promise<PathImport> {
   if (/\.acbf$/i.test(path)) {
@@ -166,6 +168,12 @@ export async function importPath(path: string, opts: ImportOptions = {}): Promis
     }
     return { ...(await importAcbf(files, opts)), close: async () => {} };
   }
+  // Mokuro: <volumen>.mokuro junto a la carpeta <volumen>/ o a <volumen>.cbz. Se acepta cualquiera de los dos.
+  const mokuro = await findMokuroPair(path);
+  if (mokuro) {
+    const data = JSON.parse(await readFile(mokuro.file, 'utf8'));
+    return withInput(mokuro.volume, (files) => importMokuro(files, data, opts));
+  }
   // manifest.json de Divina suelto: se importa su carpeta.
   if (/(^|[\\/])manifest\.json$/i.test(path)) path = dirname(path);
   return withInput(path, async (files) => {
@@ -173,6 +181,19 @@ export async function importPath(path: string, opts: ImportOptions = {}): Promis
     if (await findDivinaManifest(files)) return importDivina(files, opts);
     return importImages(files, opts);
   });
+}
+
+/** Si `path` es un .mokuro o un volumen con su .mokuro al lado, devuelve ambos. */
+export async function findMokuroPair(path: string): Promise<{ file: string; volume: string } | undefined> {
+  const exists = async (p: string) => { try { await stat(p); return true; } catch { return false; } };
+  const trimmed = path.replace(/[\\/]+$/, '');
+  if (/\.mokuro$/i.test(trimmed)) {
+    const stem = trimmed.slice(0, -'.mokuro'.length);
+    for (const v of [stem, `${stem}.cbz`, `${stem}.zip`]) if (await exists(v)) return { file: trimmed, volume: v };
+    throw new ImportError(`No se encuentra el volumen de «${basename(trimmed)}»: falta la carpeta o el CBZ «${basename(stem)}» a su lado.`);
+  }
+  const file = `${trimmed.replace(/\.(cbz|zip)$/i, '')}.mokuro`;
+  return (await exists(file)) ? { file, volume: trimmed } : undefined;
 }
 
 /** Decodificador para Node: PNG (propio) y JPEG (jpeg-js), con límites de tamaño. */
