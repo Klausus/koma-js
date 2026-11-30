@@ -2,7 +2,7 @@
 // junto a él) o un CBZ/carpeta que contenga un .acbf. Universal: navegador y Node.
 import { contains } from './geometry.ts';
 import { ImportError, parseBookmark, resolvePath, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
-import { imageInfo } from './imagesize.ts';
+import { probeImage } from './imagesize.ts';
 import { canonicalLang } from './lang.ts';
 import type {
   ContentsEntry, LocalizedText, Manifest, Page, Panel, Shape, TextRegion, TranslationFile, TranslationRef, Unit,
@@ -157,7 +157,7 @@ export async function importAcbf(input: InputFile[], opts: ImportOptions = {}): 
   for (const [k, pe] of pageEls.entries()) {
     const imgFile = resolveImage(child(pe, 'image')?.attrs.href, k);
     if (!imgFile) { warnings.push(`Página ${k + 1} sin imagen utilizable; se omite.`); continue; }
-    const info = imageInfo(await imgFile.read());
+    const info = await probeImage(imgFile);
     if (!info) { warnings.push(`«${imgFile.name}» no es una imagen válida; se omite la página.`); continue; }
     // La portada es p0, así el índice puede usar el id "cover" (los ids son únicos, S1).
     const pid = k === 0 && pe.name === 'coverpage' ? 'p0' : `p${pages.length + (pageEls[0]?.name === 'coverpage' ? 0 : 1)}`;

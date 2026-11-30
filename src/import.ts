@@ -2,7 +2,7 @@
 // Funciona en el navegador y en Node: recibe una lista de ficheros que se leen bajo demanda.
 import { isSafePath } from './book.ts';
 import { parseComicInfo, type ComicInfoPage } from './comicinfo.ts';
-import { imageInfo } from './imagesize.ts';
+import { probeImage } from './imagesize.ts';
 import { canonicalLang } from './lang.ts';
 import type { ContentsEntry, LocalizedText, Manifest, Page, ReadingDirection, TranslationRef, Unit } from './types.ts';
 
@@ -10,11 +10,18 @@ import type { ContentsEntry, LocalizedText, Manifest, Page, ReadingDirection, Tr
 export interface InputFile {
   name: string;
   read(): Promise<Uint8Array>;
+  /** Opcional: los primeros `n` bytes, sin leer el fichero entero (para la cabecera de las imágenes). */
+  readHead?(n: number): Promise<Uint8Array>;
 }
 
 export interface ImportOptions {
   /** Dirección de lectura. Si no se indica, se toma de ComicInfo.xml (<Manga>YesAndRightToLeft</Manga> → rtl) o se asume ltr. */
   readingDirection?: ReadingDirection;
+  /**
+   * Dirección si no la indica ni `readingDirection` ni ComicInfo.xml, sin aviso (la decide quien
+   * llama según el tipo de obra: manga de Mokuro → rtl, webtoon → ltr). Sin ella, se asume ltr con aviso.
+   */
+  defaultReadingDirection?: ReadingDirection;
   /** Idioma rotulado en las imágenes (BCP 47). Crea la traducción correspondiente con lettering "image". */
   lang?: string;
   /** Título de la publicación. Por defecto, <Title> de ComicInfo.xml. */
@@ -115,7 +122,7 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
   const pageFiles: InputFile[] = [];
   const unreadable = new Set<InputFile>();
   for (const f of candidates) {
-    const info = imageInfo(await f.read());
+    const info = await probeImage(f);
     if (!info) {
       warnings.push(`«${f.name}» no es una imagen válida; se descarta.`);
       unreadable.add(f);
@@ -133,9 +140,11 @@ export async function importImages(input: InputFile[], opts: ImportOptions = {})
   let readingDirection = opts.readingDirection;
   if (!readingDirection) {
     if (ci?.manga === 'YesAndRightToLeft') readingDirection = 'rtl';
+    else if (ci?.manga === 'No' || ci?.manga === 'Yes') readingDirection = 'ltr';
+    else if (opts.defaultReadingDirection) readingDirection = opts.defaultReadingDirection;
     else {
       readingDirection = 'ltr';
-      if (ci?.manga !== 'No' && ci?.manga !== 'Yes') warnings.push('No se ha indicado la dirección de lectura ni la trae ComicInfo.xml: se asume de izquierda a derecha.');
+      warnings.push('No se ha indicado la dirección de lectura ni la trae ComicInfo.xml: se asume de izquierda a derecha.');
     }
   }
 

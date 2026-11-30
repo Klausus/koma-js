@@ -110,7 +110,7 @@ Si el orden natural de los nombres no es el de lectura, las páginas se renombra
 
 ### Mokuro
 
-Un volumen procesado con [Mokuro](https://github.com/kha-white/mokuro) (OCR de manga) se importa con `koma import "Vol 03.mokuro"` o con la carpeta o el CBZ del volumen si tiene su `.mokuro` al lado. Cada caja de texto pasa a ser una región, y la transcripción va en la traducción rotulada en la imagen (`source.tool: "mokuro <versión>"`), lista para seleccionar, buscar o consultar el diccionario. También se importan serie, tomo e identificadores. Las regiones conservan el orden de Mokuro y usan `kind: "other"`, porque el OCR no distingue diálogo, cartela u onomatopeya.
+Un volumen procesado con [Mokuro](https://github.com/kha-white/mokuro) (OCR de manga) se importa con `koma import "Vol 03.mokuro"` o con la carpeta o el CBZ del volumen si tiene su `.mokuro` al lado. Cada caja de texto pasa a ser una región, y la transcripción va en la traducción rotulada en la imagen (`source.tool: "mokuro <versión>"`), lista para seleccionar, buscar o consultar el diccionario. También se importan serie, tomo e identificadores. Las regiones conservan el orden de Mokuro, cuyo detector ya las ordena para manga japonés, y usan `kind: "other"`, porque el OCR no distingue diálogo, cartela u onomatopeya. La lectura es de derecha a izquierda salvo que `ComicInfo.xml` diga otra cosa.
 
 ### Webtoon (tira vertical)
 

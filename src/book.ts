@@ -3,7 +3,7 @@
 // una versión mayor no soportada, el archivo se abre como un CBZ normal y se explica en `warnings`.
 import { parseComicInfo, type ComicInfo } from './comicinfo.ts';
 import { stripLayout, type StripLayout } from './geometry.ts';
-import { imageInfo, mediaTypeOf, type ImageInfo } from './imagesize.ts';
+import { imageInfo, mediaTypeOf, probeImage, type ImageInfo } from './imagesize.ts';
 import { canonicalLang } from './lang.ts';
 import { selectTranslation } from './select.ts';
 import { bytesSource, type RandomAccessSource } from './sources.ts';
@@ -249,22 +249,7 @@ export class KomaBook {
   async pageInfo(index: number): Promise<ImageInfo | undefined> {
     const page = this.pages[index];
     if (!page) throw new RangeError(`No existe la página ${index}.`);
-    const entry = this.zip.entry(page.image);
-    if (entry && entry.method === 0) {
-      // Imagen sin recomprimir (lo recomendado, spec §2.1): basta con leer el principio.
-      for (const n of [64 * 1024, 1024 * 1024]) {
-        const head = await this.zip.source.read(await this.dataOffset(page.image), Math.min(n, entry.size));
-        const info = imageInfo(head);
-        if (info) return info;
-      }
-    }
-    return imageInfo(await this.zip.read(page.image));
-  }
-
-  private async dataOffset(name: string): Promise<number> {
-    const e = this.zip.entry(name)!;
-    const local = await this.zip.source.read(e.localHeaderOffset, 30);
-    return e.localHeaderOffset + 30 + (local[26] | (local[27] << 8)) + (local[28] | (local[29] << 8));
+    return probeImage({ read: () => this.zip.read(page.image), readHead: (n) => this.zip.readHead(page.image, n) });
   }
 
   /** Carga una traducción (con caché). Devuelve undefined si no existe o no se puede leer. */

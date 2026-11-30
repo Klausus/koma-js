@@ -16,7 +16,7 @@ export { comparisonForm, fallbackChain, selectTranslation } from './select.ts';
 export type { Candidate } from './select.ts';
 export { bbox, contains, extent, stripLayout, stripY } from './geometry.ts';
 export type { Box, Extent, StripLayout } from './geometry.ts';
-export { imageInfo, mediaTypeOf } from './imagesize.ts';
+export { imageInfo, mediaTypeOf, probeImage } from './imagesize.ts';
 export type { ImageInfo } from './imagesize.ts';
 export { parseComicInfo } from './comicinfo.ts';
 export { importImages, isJunk, parseBookmark, ImportError } from './import.ts';

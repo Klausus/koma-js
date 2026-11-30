@@ -70,7 +70,7 @@ test('carpeta de volumen con su .mokuro al lado: regiones, transcripción y meta
     assert.deepEqual(ja?.source, { type: 'original', tool: 'mokuro 0.2.5' });
 
     const w = imp.warnings.join(' | ');
-    for (const re of [/no corresponden/, /sin procesar/, /sin transcripción/, /recortado/, /orden en que las detectó/]) assert.match(w, re);
+    for (const re of [/no corresponden/, /sin procesar/, /sin transcripción/, /recortado/, /orden de Mokuro/]) assert.match(w, re);
   }
 });
 
@@ -100,4 +100,28 @@ test('número de tomo en el nombre del volumen', () => {
   assert.deepEqual(volumeUnit('よつばと！ 第5巻'), { type: 'volume', number: '5' });
   assert.equal(volumeUnit('Capítulo 3'), undefined);
   assert.equal(volumeUnit('Overview'), undefined);
+});
+
+test('Mokuro respeta ComicInfo.xml y conserva el orden de las regiones', async () => {
+  const dir = tmp();
+  const vol = join(dir, 'Vol 1');
+  mkdirSync(vol);
+  writeFileSync(join(vol, '001.png'), png(1000, 1500));
+  writeFileSync(join(vol, 'ComicInfo.xml'), '<?xml version="1.0"?><ComicInfo><Manga>No</Manga></ComicInfo>');
+  writeFileSync(join(dir, 'Vol 1.mokuro'), JSON.stringify({
+    version: '0.2.5', title: 'X', volume: 'Vol 1', pages: [{ img_width: 1000, img_height: 1500, img_path: '001.png', blocks: [
+      { box: [100, 100, 200, 400], lines: ['A'] }, { box: [800, 120, 900, 380], lines: ['B'] }, { box: [400, 1000, 600, 1100], lines: ['C'] },
+    ] }],
+  }));
+  const ltr = await importPath(join(dir, 'Vol 1.mokuro'));
+  await ltr.close();
+  assert.equal(ltr.manifest.metadata?.readingDirection, 'ltr', '<Manga>No</Manga> manda sobre el manga por defecto');
+  assert.deepEqual((ltr.extra![0].data as { texts: Record<string, string> }).texts, { 'p1-t1': 'A', 'p1-t2': 'B', 'p1-t3': 'C' });
+
+  writeFileSync(join(vol, 'ComicInfo.xml'), '<?xml version="1.0"?><ComicInfo><Title>Sin sentido</Title></ComicInfo>');
+  const rtl = await importPath(join(dir, 'Vol 1.mokuro'));
+  await rtl.close();
+  assert.equal(rtl.manifest.metadata?.readingDirection, 'rtl', 'sin indicación: manga, de derecha a izquierda');
+  assert.deepEqual((rtl.extra![0].data as { texts: Record<string, string> }).texts, { 'p1-t1': 'A', 'p1-t2': 'B', 'p1-t3': 'C' }, 'el orden de Mokuro');
+  assert.ok(!rtl.warnings.some((w) => /se asume de izquierda a derecha/.test(w)));
 });

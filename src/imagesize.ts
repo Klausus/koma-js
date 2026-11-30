@@ -50,3 +50,20 @@ const EXT: Record<string, string> = {
 export function mediaTypeOf(name: string): string | undefined {
   return EXT[name.split('.').pop()?.toLowerCase() ?? ''];
 }
+
+/**
+ * Tamaño de una imagen leyendo lo mínimo: los primeros 64 KB y, si no bastan (un JPEG con muchos
+ * metadatos antes del tamaño), 1 MB. Solo si tampoco basta, o no se puede leer por partes, la imagen
+ * entera.
+ */
+export async function probeImage(file: { read(): Promise<Uint8Array>; readHead?(n: number): Promise<Uint8Array> }): Promise<ImageInfo | undefined> {
+  if (file.readHead) {
+    for (const n of [64 * 1024, 1024 * 1024]) {
+      const head = await file.readHead(n);
+      const info = imageInfo(head);
+      if (info) return info;
+      if (head.length < n) break; // ya era la imagen entera
+    }
+  }
+  return imageInfo(await file.read());
+}

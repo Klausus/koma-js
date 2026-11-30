@@ -30,6 +30,7 @@ const MANGA = {
     '@type': 'http://schema.org/ComicStory', conformsTo: PROFILE,
     identifier: 'urn:uuid:3f1c0d4e-0000-4000-8000-000000000001',
     title: { ja: 'テスト', en: 'The Test' }, language: 'jp', readingProgression: 'rtl',
+    presentation: { fit: 'contain', clipped: true, spread: 'landscape' },
     translator: [{ name: 'Nadie' }],
     belongsTo: { series: { name: 'Serie de prueba', position: 3 } },
   },
@@ -41,7 +42,7 @@ const MANGA = {
     { href: 'https://example.com/remota.png', type: 'image/png' },
     { href: 'img/a.png', type: 'image/png', width: 999, height: 1500, properties: { page: 'left', transitionForward: { type: 'dissolve' } } },
     { href: 'clip.mp4', type: 'video/mp4' },
-    { href: 'img/c.png', type: 'image/png', width: 2000, height: 1500 },
+    { href: 'img/c.png', type: 'image/png', width: 2000, height: 1500, properties: { clipped: false, layers: [] } },
   ],
   toc: [
     { title: 'Portada', href: 'img/cover.png', rel: 'cover' },
@@ -136,7 +137,7 @@ test('Divina en carpeta: páginas, Guided Navigation, idiomas, índice y metadat
 
   const w = imp.warnings.join(' | ');
   for (const re of [/«jp» corregido a «ja»/, /remotas/, /no son imágenes/, /alternativas/, /transición/, /sin región/, /descripción/,
-    /personajes/, /audio/, /recortado/, /subentradas/, /width\/height/, /renombran/, /raro/, /no se incluyen/]) assert.match(w, re);
+    /personajes/, /audio/, /recortado/, /no usa.*presentation\.clipped, presentation\.fit, presentation\.spread, properties\.clipped, properties\.layers\./, /subentradas/, /width\/height/, /renombran/, /raro/, /no se incluyen/]) assert.match(w, re);
 });
 
 test('.divina empaquetado, tira vertical: unidad episodio y nombres conservados', async () => {

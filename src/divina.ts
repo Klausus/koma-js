@@ -4,7 +4,7 @@
 import { isSafePath } from './book.ts';
 import { contains } from './geometry.ts';
 import { ImportError, isJunk, parseBookmark, resolvePath, type ImportOptions, type ImportResult, type InputFile } from './import.ts';
-import { imageInfo } from './imagesize.ts';
+import { probeImage } from './imagesize.ts';
 import { canonicalLang } from './lang.ts';
 import type { ContentsEntry, LocalizedText, Manifest, Page, Panel, Shape, TextRegion, TranslationFile, TranslationRef, Unit } from './types.ts';
 
@@ -128,6 +128,8 @@ export async function importDivina(input: InputFile[], opts: ImportOptions = {})
   // --- Presentación ---
   const rp = str(md.readingProgression);
   const presentation = isObj(md.presentation) ? md.presentation : {};
+  // Campos de presentación que Koma no usa (el lector decide encaje, recorte, márgenes...).
+  const ignored = new Set<string>(Object.keys(presentation).filter((k) => k !== 'continuous').map((k) => `presentation.${k}`));
   const layout = md.layout === 'scrolled' || presentation.continuous === true || rp === 'ttb' ? 'scrolled' : 'paged';
   if (rp === 'btt') warnings.push('readingProgression "btt" (de abajo arriba) no existe en Koma: se lee de izquierda a derecha.');
   const readingDirection = opts.readingDirection ?? (rp === 'rtl' ? 'rtl' : 'ltr');
@@ -155,7 +157,7 @@ export async function importDivina(input: InputFile[], opts: ImportOptions = {})
     if (seen.has(ref.path)) { duplicates++; continue; }
     const file = byName.get(ref.path);
     if (!file) { warnings.push(`Página «${href}» no encontrada; se omite.`); continue; }
-    const info = imageInfo(await file.read());
+    const info = await probeImage(file);
     if (!info) { warnings.push(`«${file.name}» no es una imagen de página válida; se omite.`); continue; }
     seen.add(ref.path);
     const dw = Number(item.width), dh = Number(item.height);
@@ -168,6 +170,7 @@ export async function importDivina(input: InputFile[], opts: ImportOptions = {})
       if (opts.detectSpreads !== false && info.width > info.height) page.spread = true;
     }
     if (props.transitionForward || props.transitionBackward) transitions++;
+    for (const k of Object.keys(props)) if (!['page', 'transitionForward', 'transitionBackward'].includes(k)) ignored.add(`properties.${k}`);
     for (const alt of arr(item.alternate)) if (!addGuided(alt, base)) alternates++;
     builds.push({ page, file, path: ref.path, panels: [], regions: [] });
   }
@@ -339,6 +342,7 @@ export async function importDivina(input: InputFile[], opts: ImportOptions = {})
   };
 
   // --- Avisos de lo que no se importa ---
+  if (ignored.size) warnings.push(`Campos de presentación del reproductor que Koma no usa (el lector decide cómo encajar la página): ${[...ignored].sort().join(', ')}.`);
   if (remote) warnings.push(`${remote} página(s) remotas o fuera del archivo no se importan (Koma es un archivo autocontenido).`);
   if (nonImage) warnings.push(`${nonImage} recurso(s) del readingOrder que no son imágenes (vídeo...) no se importan.`);
   if (duplicates) warnings.push(`${duplicates} página(s) repetidas en el readingOrder se omiten (S6).`);

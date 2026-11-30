@@ -65,13 +65,25 @@ export async function openKomaFile(path: string, opts: OpenKomaOptions = {}): Pr
 // --- Importación desde disco -------------------------------------------------------------
 const run = promisify(execFile);
 
+/** Los primeros `n` bytes de un fichero (menos si es más corto). */
+async function readFileHead(path: string, n: number): Promise<Uint8Array> {
+  const fh = await open(path, 'r');
+  try {
+    const buf = new Uint8Array(n);
+    const { bytesRead } = await fh.read(buf, 0, n, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
+}
+
 async function walkFiles(dir: string): Promise<InputFile[]> {
   const out: InputFile[] = [];
   const visit = async (d: string) => {
     for (const e of await readdir(d, { withFileTypes: true })) {
       const full = join(d, e.name);
       if (e.isDirectory()) await visit(full);
-      else if (e.isFile()) out.push({ name: relative(dir, full).split(sep).join('/'), read: async () => new Uint8Array(await readFile(full)) });
+      else if (e.isFile()) out.push({ name: relative(dir, full).split(sep).join('/'), read: async () => new Uint8Array(await readFile(full)), readHead: (n) => readFileHead(full, n) });
     }
   };
   await visit(dir);
@@ -131,7 +143,7 @@ export async function openInput(path: string): Promise<{ files: InputFile[]; clo
   const source = await fileSource(path);
   try {
     const zip = await ZipReader.open(source);
-    return { files: zip.names().map((name) => ({ name, read: () => zip.read(name) })), close: async () => { await source.close?.(); } };
+    return { files: zip.names().map((name) => ({ name, read: () => zip.read(name), readHead: (n: number) => zip.readHead(name, n) })), close: async () => { await source.close?.(); } };
   } catch (e) {
     await source.close?.();
     throw e;

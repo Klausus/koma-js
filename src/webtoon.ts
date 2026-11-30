@@ -211,10 +211,9 @@ export function assignPanels(pages: Page[], detected: StripPanel[], starts: numb
 /** Importa una tira vertical (webtoon): tramos intactos, layout "scrolled" y viñetas detectadas. */
 export async function importWebtoon(input: InputFile[], opts: WebtoonOptions = {}): Promise<ImportResult> {
   const { decode, detection, ...rest } = opts;
-  const result = await importImages(input, { ...rest, readingDirection: rest.readingDirection ?? 'ltr', detectSpreads: false });
+  const result = await importImages(input, { ...rest, defaultReadingDirection: rest.defaultReadingDirection ?? 'ltr', detectSpreads: false });
   const m = result.manifest;
   m.metadata = { ...m.metadata, layout: 'scrolled' };
-  result.warnings = result.warnings.filter((w) => !/se asume de izquierda a derecha/.test(w));
   if (new Set(m.pages.map((p) => p.width)).size > 1) {
     result.warnings.push('Los tramos tienen anchos distintos; un lector los escalará al ancho del primero (S22).');
   }

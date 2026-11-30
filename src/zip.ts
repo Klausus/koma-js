@@ -1,6 +1,6 @@
 // Lector de ZIP de acceso aleatorio: lee el índice central y cada entrada bajo demanda.
 // Soporta ZIP64, métodos "stored" (0) y "deflate" (8), nombres UTF-8 o CP437, y comprueba el CRC32.
-import { inflateSync } from 'fflate';
+import { Inflate, inflateSync } from 'fflate';
 import type { RandomAccessSource } from './sources.ts';
 
 export interface ZipEntry {
@@ -177,9 +177,7 @@ export class ZipReader {
     if (e.size > 1024 ** 2 && e.size / Math.max(1, e.compressedSize) > this.limits.maxRatio) {
       throw new ZipError(`«${name}» tiene una proporción de compresión sospechosa (posible zip bomb).`);
     }
-    const local = await this.source.read(e.localHeaderOffset, 30);
-    if (u32(local, 0) !== SIG_LOCAL) throw new ZipError(`Cabecera local de «${name}» dañada.`);
-    const start = e.localHeaderOffset + 30 + u16(local, 26) + u16(local, 28);
+    const start = await this.dataStart(e);
     const raw = await this.source.read(start, e.compressedSize);
     let data: Uint8Array;
     if (e.method === 0) data = raw;
@@ -188,5 +186,44 @@ export class ZipReader {
     if (data.length !== e.size) throw new ZipError(`«${name}» tiene un tamaño distinto del declarado.`);
     if (crc32(data) !== e.crc32) throw new ZipError(`«${name}» está dañado (CRC32 incorrecto).`);
     return data;
+  }
+
+  /**
+   * Lee solo los primeros `n` bytes (descomprimidos) de una entrada, p. ej. para la cabecera de una
+   * imagen. Si está comprimida, se descomprime por trozos hasta tener `n` bytes. Sin comprobar el
+   * CRC32: no se lee entera.
+   */
+  async readHead(name: string, n: number): Promise<Uint8Array> {
+    const e = this.byName.get(name);
+    if (!e) throw new ZipError(`«${name}» no existe en el archivo.`);
+    if (e.encrypted) throw new ZipError(`«${name}» está cifrado; no se admite.`);
+    const want = Math.min(n, e.size);
+    const start = await this.dataStart(e);
+    if (e.method === 0) return this.source.read(start, want);
+    if (e.method !== 8) throw new ZipError(`«${name}» usa un método de compresión no admitido (${e.method}).`);
+    const parts: Uint8Array[] = [];
+    let got = 0;
+    const inflate = new Inflate((chunk) => { parts.push(chunk); got += chunk.length; });
+    const STEP = 32 * 1024;
+    for (let off = 0; off < e.compressedSize && got < want; off += STEP) {
+      const len = Math.min(STEP, e.compressedSize - off);
+      inflate.push(await this.source.read(start + off, len), off + len >= e.compressedSize);
+    }
+    const out = new Uint8Array(Math.min(got, want));
+    let o = 0;
+    for (const part of parts) {
+      if (o >= out.length) break;
+      const take = part.subarray(0, out.length - o);
+      out.set(take, o);
+      o += take.length;
+    }
+    return out;
+  }
+
+  /** Posición de los datos de una entrada (tras su cabecera local). */
+  private async dataStart(e: ZipEntry): Promise<number> {
+    const local = await this.source.read(e.localHeaderOffset, 30);
+    if (u32(local, 0) !== SIG_LOCAL) throw new ZipError(`Cabecera local de «${e.name}» dañada.`);
+    return e.localHeaderOffset + 30 + u16(local, 26) + u16(local, 28);
   }
 }

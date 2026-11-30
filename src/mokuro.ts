@@ -41,7 +41,7 @@ export async function importMokuro(images: InputFile[], mokuro: unknown, opts: I
   const base = await importImages(images, {
     ...opts,
     lang,
-    readingDirection: opts.readingDirection ?? 'rtl',
+    defaultReadingDirection: opts.defaultReadingDirection ?? 'rtl', // manga, salvo que ComicInfo.xml diga otra cosa
     title: opts.title ?? str(mk.volume),
     series: opts.series ?? str(mk.title),
     seriesId: opts.seriesId ?? uuid(mk.title_uuid),
@@ -75,7 +75,7 @@ export async function importMokuro(images: InputFile[], mokuro: unknown, opts: I
     const w = Number(mp.img_width) > 0 ? Number(mp.img_width) : page.width;
     const h = Number(mp.img_height) > 0 ? Number(mp.img_height) : page.height;
     if (Math.abs(w / h - page.width / page.height) > 0.01) resized++;
-    const regions: TextRegion[] = [];
+    const found: { x: number; y: number; w: number; h: number; text: string }[] = [];
     for (const b of Array.isArray(mp.blocks) ? mp.blocks : []) {
       if (!isObj(b) || !Array.isArray(b.box) || b.box.length !== 4 || !b.box.every((v) => Number.isFinite(Number(v)))) continue;
       blocks++;
@@ -87,10 +87,14 @@ export async function importMokuro(images: InputFile[], mokuro: unknown, opts: I
       const x = r4(clamp01(nx0)), y = r4(clamp01(ny0));
       const rw = r4(r4(clamp01(nx1)) - x), rh = r4(r4(clamp01(ny1)) - y);
       if (rw <= 0 || rh <= 0) continue;
-      const id = `${page.id}-t${regions.length + 1}`;
-      regions.push({ id, kind: 'other', shape: { type: 'rect', x, y, w: rw, h: rh } });
-      texts[id] = lines.join(joiner);
+      found.push({ x, y, w: rw, h: rh, text: lines.join(joiner) });
     }
+    // Se conserva el orden de Mokuro: su detector (comic-text-detector) ya ordena las cajas para manga.
+    const regions: TextRegion[] = found.map((f, i) => {
+      const id = `${page.id}-t${i + 1}`;
+      texts[id] = f.text;
+      return { id, kind: 'other', shape: { type: 'rect', x: f.x, y: f.y, w: f.w, h: f.h } };
+    });
     if (regions.length) page.texts = regions;
   }
 
@@ -111,7 +115,7 @@ export async function importMokuro(images: InputFile[], mokuro: unknown, opts: I
   if (empty) warnings.push(`${empty} caja(s) de texto sin transcripción se omiten.`);
   if (resized) warnings.push(`${resized} página(s) con otra proporción que la imagen que procesó Mokuro: revisa que las regiones encajen.`);
   if (clamped) warnings.push(`${clamped} caja(s) que se salían de la imagen se han recortado al borde.`);
-  if (blocks) warnings.push('Las regiones van en el orden en que las detectó Mokuro, que no siempre es el de lectura, y con kind "other" (el OCR no distingue diálogo, cartela u onomatopeya).');
+  if (blocks) warnings.push('Las regiones siguen el orden de Mokuro: su detector las ordena para manga japonés (por zonas de la página, de derecha a izquierda), pero sin viñetas es aproximado. Van con kind "other": el OCR no distingue diálogo, cartela u onomatopeya.');
 
   return { ...base, warnings, extra: [{ name: `koma/${lang}.json`, data: file }] };
 }
