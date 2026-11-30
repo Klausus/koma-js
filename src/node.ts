@@ -21,6 +21,7 @@ import { importAcbf } from './acbf.ts';
 import { findDivinaManifest, importDivina } from './divina.ts';
 import { importMokuro } from './mokuro.ts';
 import { importPanelReader, isPanelReaderJson } from './panelreader.ts';
+import { importEpub, isEpub } from './epub.ts';
 import { importPdf } from './pdfimport.ts';
 import { encodePng } from './png.ts';
 import { transformImages, type Encoder, type ImageFormat, type TransformOptions, type TransformResult } from './transform.ts';
@@ -169,7 +170,8 @@ async function withInput(path: string, fn: (files: InputFile[]) => Promise<Impor
  * Si contiene un libro ACBF (.acbf) o una publicación Divina (manifest.json), o la ruta es un .acbf,
  * un .divina o un manifest.json, se importa con sus viñetas y textos. Si es un .mokuro, o un volumen
  * con su .mokuro al lado, se importan las regiones de texto y la transcripción de Mokuro. Si tiene un
- * JSON de PanelReader al lado (<nombre>.json), se importan sus viñetas.
+ * JSON de PanelReader al lado (<nombre>.json), se importan sus viñetas. Un EPUB (o KEPUB) de cómic se
+ * importa con sus páginas, sentido de lectura, dobles páginas, índice y metadatos.
  */
 export async function importPath(path: string, opts: ImportOptions = {}): Promise<PathImport> {
   if (/\.acbf$/i.test(path)) {
@@ -218,6 +220,7 @@ export async function importPath(path: string, opts: ImportOptions = {}): Promis
   if (/(^|[\\/])manifest\.json$/i.test(path)) path = dirname(path);
   return withInput(path, async (files) => {
     if (files.some((f) => /\.acbf$/i.test(f.name))) return importAcbf(files, opts);
+    if (isEpub(files)) return importEpub(files, opts);
     if (await findDivinaManifest(files)) return importDivina(files, opts);
     return importImages(files, opts);
   });

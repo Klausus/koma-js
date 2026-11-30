@@ -108,6 +108,19 @@ Lo que Koma 0.1 todavía no recoge (marcado dentro del texto, notas, saltos, tra
 
 Si el orden natural de los nombres no es el de lectura, las páginas se renombran. Lo que Koma 0.1 no recoge (descripciones de accesibilidad, textos sin posición, audio, imágenes alternativas, transiciones) se avisa. Con el ejemplo de cómic accesible de Readium (*Pepper&Carrot*, 8 páginas, 29 viñetas) el resultado valida sin errores ni avisos.
 
+### EPUB
+
+`koma import tomo.epub` (también `.kepub.epub` y `.kepub`) convierte un cómic o manga en EPUB, sobre todo de diseño fijo, como los que generan KCC y muchas editoriales:
+
+- **Páginas:** la imagen de cada página del spine (`<img>` o `<svg><image>`), sin recomprimir. Si el orden natural de los nombres no es el de lectura, se renumeran. Las imágenes repetidas, los XHTML, las hojas de estilo y las fuentes no van al CBZ.
+- **Sentido de lectura:** `page-progression-direction="rtl"` o `primary-writing-mode` (KCC). Ya no hay que adivinarlo.
+- **Posición en la doble página:** `page-spread-left`, `page-spread-right` y `page-spread-center` pasan a `side`.
+- **Índice:** el de EPUB 3 (`nav`) o el NCX de EPUB 2, como capítulos.
+- **Metadatos:** título, idioma, serie y número (`belongs-to-collection` de EPUB 3 o `calibre:series` de Calibre).
+- **Portada:** si no estaba entre las páginas, se añade.
+- **Lo que no se importa:** el "Panel View" de Kindle que añade KCC, que es una rejilla fija de cuartos o mitades de página, no viñetas. Tampoco el texto que haya fuera de las imágenes. Se avisa de los dos.
+- **EPUB con DRM:** se rechazan con un mensaje claro.
+
 ### PanelReader
 
 [PanelReader](https://github.com/Kaito0/panelreader.koplugin) es un plugin de KOReader que lee las viñetas de un JSON junto al cómic (`<nombre>.json`). Sus scripts lo generan con Kumiko, YOLO o Magi, y guarda rectángulos de 0 a 1 por página y el sentido de lectura.
@@ -242,6 +255,7 @@ Mi tomo.cbz
 | `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |
 | `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |
 | `importPanelReader(files, json, { loadJson })` | Importador del JSON de viñetas de PanelReader (universal). |
+| `importEpub(files)` | Importador de EPUB de cómic (universal). |
 | `importPdf(source, { render, convert })` | Importador de PDF de páginas-imagen (universal; el renderizado lo aporta quien llama). |
 | `transformImages(result, opts)`, `PRESETS`, `resizeArea` | Transformación opcional de las imágenes (universal; los codificadores los aporta quien llama). En Node: `transformPath`, `nodeEncoder`. |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |

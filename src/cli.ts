@@ -9,7 +9,7 @@ import type { Unit } from './types.ts';
 
 const HELP = `Uso:
   koma info <archivo.cbz> [--lang <idiomas>] [--json]
-  koma import <carpeta|archivo.cbz|archivo.cbr|archivo.pdf|libro.acbf|libro.divina|volumen.mokuro> [opciones]
+  koma import <carpeta|archivo.cbz|archivo.cbr|archivo.pdf|libro.epub|libro.acbf|libro.divina|volumen.mokuro> [opciones]
 
 info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección de lectura,
          páginas, viñetas, regiones de texto y traducciones, y cuál se elegiría.
@@ -17,15 +17,15 @@ info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección d
            --json            Salida en JSON
 
 import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
-         Acepta una carpeta de imágenes, un CBZ, un CBR o un PDF de páginas-imagen
-         (CBR y PDF solo se leen: el resultado siempre es un CBZ). Las páginas van en
-         orden natural de nombre; las de un PDF, en su orden.
+         Acepta una carpeta de imágenes, un CBZ, un CBR, un PDF de páginas-imagen o un
+         EPUB de cómic (solo se leen: el resultado siempre es un CBZ). Las páginas van en
+         orden natural de nombre; las de un PDF o un EPUB, en su orden.
          Si la entrada contiene un libro ACBF (.acbf) o una publicación Divina
          (manifest.json, .divina), se importan sus viñetas, textos e idiomas. Con un
          .mokuro (o un volumen con su .mokuro al lado), las regiones y el texto del OCR.
          Con un JSON de PanelReader junto al cómic (<nombre>.json), sus viñetas.
            -o, --output <f>     CBZ de salida. Por defecto: <carpeta>.cbz, <nombre>.cbz
-                                para un CBR, PDF o .divina, o <nombre>.koma.cbz para un CBZ
+                                para un CBR, PDF, EPUB o .divina, o <nombre>.koma.cbz para un CBZ
                                 o un .mokuro
            --ltr | --rtl        Dirección de lectura (si no, se toma de ComicInfo.xml
                                 o se asume izquierda a derecha)
@@ -145,7 +145,7 @@ async function doImport(input: string) {
   const defaultOut = isCbz
     ? abs.replace(/\.cbz$/i, '.koma.cbz')
     : /\.mokuro$/i.test(abs) ? abs.replace(/\.mokuro$/i, '.koma.cbz')
-    : /\.(cbr|rar|divina|pdf)$/i.test(abs) ? abs.replace(/\.(cbr|rar|divina|pdf)$/i, '.cbz')
+    : /\.(cbr|rar|divina|pdf|epub|kepub)$/i.test(abs) ? abs.replace(/(\.kepub)?\.(cbr|rar|divina|pdf|epub|kepub)$/i, '.cbz')
     : /(^|[\\/])manifest\.json$/i.test(abs) ? `${dirname(abs)}.cbz`
     : /\.json$/i.test(abs) ? abs.replace(/\.json$/i, '.koma.cbz') : join(dirname(abs), `${basename(abs)}.cbz`);
   const out = resolve(String(flag('-o', '--output') ?? defaultOut));
