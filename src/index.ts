@@ -27,6 +27,8 @@ export { CATEGORIES, GENRES, ROLES, labelOf, genreId, categoryId, classify, spli
 export { importWebtoon, detectStripPanels, assignPanels, StripDetector } from './webtoon.ts';
 export { detectPanels, orderPanels, DEFAULT_PANEL_DETECTION } from './panels.ts';
 export type { PanelDetectionOptions } from './panels.ts';
+export { analyseBubbles, detectBubbles, DEFAULT_BUBBLE_DETECTION } from './bubbles.ts';
+export type { BubbleDetectionOptions, DetectedBubble } from './bubbles.ts';
 export type { WebtoonOptions, DetectionOptions, StripPanel } from './webtoon.ts';
 export { decodePng } from './pixels.ts';
 export { importAcbf } from './acbf.ts';

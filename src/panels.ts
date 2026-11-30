@@ -47,7 +47,7 @@ function background(px: Pixels): [number, number, number] {
 interface Component { id: number; x0: number; y0: number; x1: number; y1: number; count: number }
 
 /** Envolvente convexa (cadena monótona). */
-function hull(points: [number, number][]): [number, number][] {
+export function hull(points: [number, number][]): [number, number][] {
   const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (p.length < 3) return p;
   const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
@@ -57,10 +57,10 @@ function hull(points: [number, number][]): [number, number][] {
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
 }
 
-const polyArea = (pts: [number, number][]) => Math.abs(pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+export const polyArea = (pts: [number, number][]) => Math.abs(pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
 
 /** Simplifica un polígono cerrado (Ramer–Douglas–Peucker) a como mucho `max` vértices. */
-function simplify(pts: [number, number][], eps: number, max = 8): [number, number][] {
+export function simplify(pts: [number, number][], eps: number, max = 8): [number, number][] {
   const rdp = (a: [number, number][], e: number): [number, number][] => {
     if (a.length < 3) return a;
     const [s, t] = [a[0], a[a.length - 1]];
