@@ -26,17 +26,25 @@ export interface DepthOptions {
   size: number;
   /** En tiras verticales (`scrolled`), el ancho del mapa (unos 540 px). */
   stripWidth: number;
-  /** Lado largo de la entrada del modelo (Depth Anything se entrenó a 518). */
+  /** Lado largo máximo de la entrada del modelo (Depth Anything se entrenó a 518). */
   inputSize: number;
+  /**
+   * Lado largo mínimo. Cada viñeta se pasa al modelo más o menos al tamaño que ocupa en el mapa: más no
+   * se aprovecharía, y las viñetas pequeñas se calculan muchas veces más deprisa.
+   */
+  minInputSize: number;
   /** Múltiplo del tamaño de entrada (el parche de ViT). */
   multiple: number;
   /** Máximo de parches por inferencia: acota la memoria de la atención. */
   maxPatches: number;
-  /** Niveles de gris del mapa: menos niveles comprimen mejor (128 no se nota al moverse). */
+  /**
+   * Niveles de gris del mapa: menos niveles comprimen mejor. Con 64, cada escalón mueve el dibujo una
+   * fracción de píxel, y el mapa pesa un 30 % menos que con 128.
+   */
   levels: number;
 }
 
-export const DEFAULT_DEPTH: DepthOptions = { size: 768, stripWidth: 540, inputSize: 518, multiple: 14, maxPatches: 37 * 37, levels: 128 };
+export const DEFAULT_DEPTH: DepthOptions = { size: 768, stripWidth: 540, inputSize: 518, minInputSize: 392, multiple: 14, maxPatches: 37 * 37, levels: 64 };
 
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
@@ -158,7 +166,8 @@ export async function estimateDepth(
     const ix0 = Math.max(0, Math.floor((mx0 / W) * image.width)), iy0 = Math.max(0, Math.floor((my0 / H) * image.height));
     const ix1 = Math.min(image.width, Math.ceil((mx1 / W) * image.width)), iy1 = Math.min(image.height, Math.ceil((my1 / H) * image.height));
     if (mx1 - mx0 < 4 || my1 - my0 < 4 || ix1 - ix0 < 8 || iy1 - iy0 < 8) continue;
-    const tensor = depthTensor(crop(image, ix0, iy0, ix1 - ix0, iy1 - iy0), o);
+    const long = Math.max(mx1 - mx0, my1 - my0);
+    const tensor = depthTensor(crop(image, ix0, iy0, ix1 - ix0, iy1 - iy0), { ...o, inputSize: Math.max(o.minInputSize, Math.min(o.inputSize, long)) });
     const raw = await infer(tensor);
     const mw = mx1 - mx0, mh = my1 - my0;
     const d = upsample(raw, tensor.width, tensor.height, mw, mh);
