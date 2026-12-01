@@ -89,6 +89,8 @@ export interface Page {
   spread?: boolean;
   panels?: Panel[];
   texts?: TextRegion[];
+  /** Extensión `depth` (spec §10.1): ruta del mapa de profundidad dentro de `koma.pack`. */
+  depth?: string;
 }
 
 export interface Manifest {

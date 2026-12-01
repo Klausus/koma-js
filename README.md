@@ -264,7 +264,7 @@ Mi tomo.cbz
 
 | | |
 |---|---|
-| `openKoma(source, opts?)` | Abre un CBZ desde una fuente o desde bytes. Opciones: `limits`, `sidecarManifest`, `sidecarTranslations`. |
+| `openKoma(source, opts?)` | Abre un CBZ desde una fuente o desde bytes. Opciones: `limits`, `sidecarManifest`, `sidecarTranslations`, `sidecarPack`. |
 | `book.isKoma`, `book.warnings` | Si tiene datos Koma válidos, y qué se ignoró al leer. |
 | `book.metadata` | Título, serie, unidad (tomo, capítulo, episodio...), `readingDirection` y `layout`. |
 | `book.pages` | Páginas con `panels` y `texts` en orden de lectura. |
@@ -273,7 +273,9 @@ Mi tomo.cbz
 | `book.chooseTranslation(prefs, recordada?)` | Selección normativa de la spec §6.3. |
 | `book.title(id?)`, `book.contents` | Título en una traducción e índice de capítulos. |
 | `book.strip()` + `stripY()` | Disposición de la tira vertical y posición de cada forma (spec §6.5). |
-| `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). |
+| `book.depthMap(i)`, `book.packFile(ruta)` | Mapa de profundidad de una página (extensión `depth`, spec §10.1) y recursos de `koma.pack` (§2.5), externo primero. |
+| `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). Con `pack`, escribe `koma.pack` sin comprimir; `buildPack` lo construye suelto. |
+| `estimateDepth(página, infer)`, `motionMask`, `encodeDepthPng` | Profundidad por viñeta para el paralaje (spec §10.1), con el modelo que aporta quien llama, y máscara de movimiento del lector (universales). |
 | `importAcbf(files)`, `parseXml` | Importador de ACBF y lector de XML mínimo (universales). |
 | `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |
 | `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |

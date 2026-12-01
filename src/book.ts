@@ -22,6 +22,8 @@ export interface OpenKomaOptions {
   sidecarManifest?: Uint8Array | string;
   /** Paquetes de traducción externos (`<nombre>.koma.<algo>.json`). */
   sidecarTranslations?: (Uint8Array | string)[];
+  /** Recursos de extensiones externos (`<nombre>.koma.pack`, spec §2.5): se buscan antes que en el interno. */
+  sidecarPack?: RandomAccessSource | Uint8Array;
 }
 
 export interface BookPage extends Page {
@@ -94,15 +96,21 @@ export class KomaBook {
   private readonly externalFiles = new Map<string, TranslationFile>();
 
   private readonly zip: ZipReader;
+  private readonly sidecarPack?: RandomAccessSource;
+  private packsPromise?: Promise<ZipReader[]>;
+  private readonly limits?: Partial<ZipLimits>;
 
   private constructor(
     zip: ZipReader,
     init: {
       isKoma: boolean; warnings: string[]; manifest?: Manifest; metadata: BookMetadata; pages: BookPage[];
       translations: BookTranslation[]; contents: ContentsEntry[]; comicInfo?: ComicInfo; external: TranslationFile[];
+      sidecarPack?: RandomAccessSource; limits?: Partial<ZipLimits>;
     },
   ) {
     this.zip = zip;
+    this.sidecarPack = init.sidecarPack;
+    this.limits = init.limits;
     this.isKoma = init.isKoma;
     this.warnings = init.warnings;
     this.manifest = init.manifest;
@@ -176,6 +184,8 @@ export class KomaBook {
     return new KomaBook(zip, {
       isKoma: !!manifest, warnings, manifest, metadata, pages, translations,
       contents: manifest?.contents ?? [], comicInfo, external,
+      sidecarPack: opts.sidecarPack instanceof Uint8Array ? bytesSource(opts.sidecarPack) : opts.sidecarPack,
+      limits: opts.limits,
     });
   }
 
@@ -204,7 +214,12 @@ export class KomaBook {
       const panels = (Array.isArray(p.panels) ? p.panels : []).filter((x: any) => isObj(x) && typeof x.id === 'string' && validShape(x.shape));
       const texts = (Array.isArray(p.texts) ? p.texts : []).filter((x: any) => isObj(x) && typeof x.id === 'string' && validShape(x.shape))
         .map((x: any) => ({ ...x, kind: typeof x.kind === 'string' && !x.kind.startsWith('x-') ? x.kind : 'other' }));
-      pages.push({ ...(p as Page), width: isNum(p.width) ? p.width : 0, height: isNum(p.height) ? p.height : 0, panels, texts });
+      const page: Page = { ...(p as Page), width: isNum(p.width) ? p.width : 0, height: isNum(p.height) ? p.height : 0, panels, texts };
+      if (p.depth !== undefined && !isSafePath(p.depth)) {
+        warnings.push(`Página ${i + 1}: la ruta del mapa de profundidad no es segura; se ignora.`);
+        delete page.depth;
+      }
+      pages.push(page);
     }
     if (!pages.length) { warnings.push('Ninguna página de koma.json es válida; se abre como CBZ normal.'); return undefined; }
 
@@ -267,6 +282,50 @@ export class KomaBook {
     return probeImage({ read: () => this.zip.read(page.image), readHead: (n) => this.zip.readHead(page.image, n) });
   }
 
+  /**
+   * `koma.pack` abiertos (spec §2.5): el externo primero y después el interno. Un pack interno
+   * comprimido o dañado se ignora con un aviso.
+   */
+  private packs(): Promise<ZipReader[]> {
+    this.packsPromise ??= (async () => {
+      const out: ZipReader[] = [];
+      const tryOpen = async (src: RandomAccessSource, what: string) => {
+        try { out.push(await ZipReader.open(src, this.limits)); } catch (e) { this.warnings.push(`${what} no es un ZIP válido (${(e as Error).message}); se ignora.`); }
+      };
+      if (this.sidecarPack) await tryOpen(this.sidecarPack, 'El koma.pack externo');
+      if (this.zip.has('koma.pack')) {
+        const inner = await this.zip.storedSource('koma.pack');
+        if (inner) await tryOpen(inner, 'koma.pack');
+        else this.warnings.push('koma.pack está comprimido dentro del CBZ (debe guardarse sin comprimir); se ignora.');
+      }
+      return out;
+    })();
+    return this.packsPromise;
+  }
+
+  /** Lee un recurso de `koma.pack` (spec §2.5), o undefined si no está. */
+  async packFile(path: string): Promise<Uint8Array | undefined> {
+    if (!isSafePath(path)) return undefined;
+    for (const pack of await this.packs()) if (pack.has(path)) return pack.read(path);
+    return undefined;
+  }
+
+  /** Nombres de los recursos de todos los `koma.pack`, sin repetir. */
+  async packFiles(): Promise<string[]> {
+    return [...new Set((await this.packs()).flatMap((p) => p.names()))];
+  }
+
+  /** Mapa de profundidad de una página (extensión `depth`, spec §10.1): PNG gris, o undefined. */
+  async depthMap(index: number): Promise<Uint8Array | undefined> {
+    const page = this.pages[index];
+    if (!page) throw new RangeError(`No existe la página ${index}.`);
+    if (!page.depth) return undefined;
+    try { return await this.packFile(page.depth); } catch (e) {
+      this.warnings.push(`Mapa de profundidad «${page.depth}» ilegible (${(e as Error).message}).`);
+      return undefined;
+    }
+  }
+
   /** Carga una traducción (con caché). Devuelve undefined si no existe o no se puede leer. */
   translation(id: string): Promise<TranslationFile | undefined> {
     let p = this.translationCache.get(id);
@@ -311,6 +370,7 @@ export class KomaBook {
 
   async close(): Promise<void> {
     await this.zip.source.close?.();
+    await this.sidecarPack?.close?.();
   }
 }
 

@@ -220,6 +220,18 @@ export class ZipReader {
     return out;
   }
 
+  /**
+   * Una entrada guardada sin comprimir como fuente propia, para abrir un ZIP dentro de otro
+   * (`koma.pack`, spec §2.5). undefined si no existe, está cifrada o está comprimida.
+   */
+  async storedSource(name: string): Promise<RandomAccessSource | undefined> {
+    const e = this.byName.get(name);
+    if (!e || e.encrypted || e.method !== 0) return undefined;
+    const start = await this.dataStart(e);
+    const src = this.source;
+    return { size: e.size, read: (o, n) => src.read(start + o, Math.max(0, Math.min(n, e.size - o))) };
+  }
+
   /** Posición de los datos de una entrada (tras su cabecera local). */
   private async dataStart(e: ZipEntry): Promise<number> {
     const local = await this.source.read(e.localHeaderOffset, 30);
