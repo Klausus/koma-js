@@ -214,7 +214,7 @@ await imp.close();
 - **Los tramos se conservan intactos**, sin recodificar: un lector de CBZ clásico los ve igual que antes.
 - **Las viñetas se detectan solas**, buscando los huecos de color uniforme entre ellas a lo largo de la tira entera. Las que cruzan de un tramo a otro se expresan con **desbordamiento** (spec §6.5.1).
 - **Con tramos de anchos distintos** no se puede desbordar (S22): esas viñetas se parten en un trozo por tramo, con aviso.
-- **Volver a cortar los tramos** entre viñetas queda para el editor.
+- **Volver a cortar los tramos** entre viñetas se hace aparte, con `planRecut` (abajo); el editor [koma-studio](https://github.com/Klausus/koma-studio) lo hace con la tira a la vista.
 
 Detectar viñetas requiere decodificar las imágenes:
 - en Node, PNG con un decodificador propio y JPEG con [jpeg-js](https://github.com/eugeneware/jpeg-js), en JavaScript puro;
@@ -236,6 +236,25 @@ Cómo decide:
 - **Las líneas de una misma cartela** se unen en un solo paso de lectura.
 
 **Límite conocido:** dos viñetas **sin hueco entre ellas** (escenas a sangre que empiezan justo donde acaba la anterior, o montajes diagonales superpuestos) se detectan como un solo paso de lectura. Separarlas necesitaría otro tipo de análisis (bordes, cambios de escena). En el editor se parten de un clic.
+
+#### Volver a cortar la tira
+
+```ts
+import { fitCuts, planRecut, stripCuts } from 'koma-js';
+
+// Los cortes de ahora, llevados a los huecos entre viñetas; los tramos de más de 3.000 px, cortados.
+const cuts = fitCuts(manifest, stripCuts(manifest), { maxHeight: 3000 });
+const plan = planRecut(manifest, cuts);
+// plan.tramos: qué filas de qué tramos originales van en cada tramo nuevo (o `keep` si no cambia).
+// plan.pages: las páginas nuevas, con las viñetas y los textos reubicados.
+```
+
+- **Sin píxeles:** el plan dice qué trozo de cada tramo original va en cada tramo nuevo, y quien lo usa compone las imágenes. Los tramos que no cambian (`keep`) conservan su imagen tal cual.
+- **Los inicios de capítulo** son siempre cortes y no se mueven.
+- **Un corte parte una viñeta** solo si pasa por dentro de ella (`cutCrosses`), no si pasa justo por su borde. `fitCuts` lleva cada corte que parte algo al hueco más cercano y deja los demás donde están; `autoCuts` corta la tira desde cero.
+- **Viñetas y textos** conservan su `id`, su orden y sus traducciones, y se anclan en el tramo nuevo donde empiezan. Si un corte los parte, desbordan al tramo siguiente (spec §6.5.1). Un texto que pasa a empezar en otro tramo que su viñeta deja de apuntarla (S2).
+- **Ids e imágenes:** si las páginas siguen el patrón `p1`, `p2`…, se renumeran, y las imágenes se nombran `001.png`, `002.png`… en la carpeta de su tramo, para que el orden natural de los nombres sea el de lectura (S12).
+- **El índice** (`contents`) se actualiza.
 
 **El CBR solo es una entrada:** se extrae y el resultado siempre es un CBZ. Para extraerlo se usa `bsdtar` (libarchive, licencia BSD), que viene con macOS y BSD; en Linux se instala con `libarchive-tools`. Si no está, se prueba con 7-Zip o `unrar`. En el navegador, `importImages` y `writeCbz` funcionan igual con la lista de ficheros de un ZIP o de una carpeta elegida por el usuario.
 
@@ -286,6 +305,8 @@ Mi tomo.cbz
 | `importPdf(source, { render, convert })` | Importador de PDF de páginas-imagen (universal; el renderizado lo aporta quien llama). |
 | `transformImages(result, opts)`, `PRESETS`, `resizeArea` | Transformación opcional de las imágenes (universal; los codificadores los aporta quien llama). En Node: `transformPath`, `nodeEncoder`. |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |
+| `stripCuts`, `stripGaps`, `cutCrosses`, `fitCuts`, `autoCuts`, `planRecut` | Volver a cortar la tira entre viñetas: cortes, huecos y el plan de los tramos nuevos (universales, sin píxeles). |
+| `encodePng(pixels, gray?)` | PNG de 8 bits RGB o gris, con el mejor filtro por fila (universal). |
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |
 | `SPEC_VERSION`, `SPEC_COMMIT` | Versión de la especificación implementada y commit exacto de `koma`. |

@@ -54,3 +54,5 @@ export type { ComicInfo, ComicInfoPage } from './comicinfo.ts';
 export type * from './types.ts';
 export { DEFAULT_DEPTH, DEFAULT_MOTION, depthInputSize, depthMapSize, depthRegions, depthTensor, encodeDepthPng, estimateDepth, motionMask } from './depth.ts';
 export type { DepthInfer, DepthOptions, DepthTensor, MotionOptions, PageDepthInput } from './depth.ts';
+export { autoCuts, cutCrosses, fitCuts, inGap, planRecut, snapCut, stripBlocked, stripCuts, stripGaps, stripSpans } from './recut.ts';
+export type { CutOptions, RecutOptions, RecutPiece, RecutPlan, RecutTramo, Span, StripCut } from './recut.ts';

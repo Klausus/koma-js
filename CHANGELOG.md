@@ -35,6 +35,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 - Importador Mokuro (`importMokuro`; automático en `importPath` y `koma import` con un `.mokuro` o con el volumen que lo tiene al lado): regiones de texto con la transcripción del OCR, serie, tomo e identificadores. Probado en local con el volumen de prueba de Mokuro.
 - Detección afinada tras probarla en local con webtoons comerciales (no incluidos): streaming (`StripDetector`, memoria acotada), huecos solo del color de fondo de la tira y sin píxeles sueltos (bocadillos enteros, fondos lisos), unión de las líneas de una cartela, e índice desde subcarpetas (`Capítulo 01/` → `ch-1`). Números de capítulo normalizados en todos los importadores.
 - Las pruebas validan cada resultado con el validador de referencia de la especificación (`koma-validate`, desde el submódulo).
+- Volver a cortar la tira vertical entre viñetas (`stripCuts`, `stripGaps`, `cutCrosses`, `fitCuts`, `autoCuts`, `planRecut`): cortes actuales, huecos, ajuste de los cortes que parten una viñeta, cortes desde cero con un alto máximo, y el plan de los tramos nuevos (qué trozo de cada original va en cada uno, tramos que se conservan, viñetas y textos reubicados con desbordamiento, índice, ids e imágenes renumerados). Sin píxeles: las imágenes las compone quien lo usa.
 
 ### 0.1.0
 
