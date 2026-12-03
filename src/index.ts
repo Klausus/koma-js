@@ -52,7 +52,9 @@ export type { Pixels, Decoder } from './pixels.ts';
 export type { PackEntry, Sink, WriteOptions } from './write.ts';
 export type { ComicInfo, ComicInfoPage } from './comicinfo.ts';
 export type * from './types.ts';
-export { DEFAULT_DEPTH, DEFAULT_MOTION, depthInputSize, depthMapSize, depthRegions, depthTensor, encodeDepthPng, estimateDepth, motionMask } from './depth.ts';
+export { checkDepthOutput, DEFAULT_DEPTH, DEFAULT_MOTION, depthInputSize, depthKey, depthMapSize, depthRegions, depthResourceName, depthTensor, encodeDepthPng, estimateDepth, motionMask } from './depth.ts';
+export { DEPTH_MODELS, depthModel } from './depth-models.ts';
+export type { DepthModel, DepthPrecision } from './depth-models.ts';
 export type { DepthInfer, DepthOptions, DepthTensor, MotionOptions, PageDepthInput } from './depth.ts';
 export { autoCuts, cutCrosses, fitCuts, inGap, planRecut, snapCut, stripBlocked, stripCuts, stripGaps, stripSpans } from './recut.ts';
 export type { CutOptions, RecutOptions, RecutPiece, RecutPlan, RecutTramo, Span, StripCut } from './recut.ts';
@@ -71,3 +73,5 @@ export { countryDictionary, DICT_COUNTRIES_ES, DICT_FREQ_ES, DICTIONARIES, dicti
 export type { DictFile, Dictionary } from './ocr/dictionaries.ts';
 export { buildLexicon, reviewTexts, wordsOf } from './ocr/lexicon.ts';
 export type { TextReview } from './ocr/lexicon.ts';
+export { createParallax, PARALLAX_SCALE } from './parallax.ts';
+export type { ParallaxPage, ParallaxRenderer } from './parallax.ts';

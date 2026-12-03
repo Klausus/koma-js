@@ -1,8 +1,14 @@
 // Espacio de trabajo en Node: un cómic abierto para editarlo en memoria (viñetas, regiones de texto,
-// transcripción y traducciones) y guardarlo como CBZ Koma. Lo usan `koma ocr` y el servidor MCP
-// (`koma mcp`). Abre un CBZ Koma con sus datos, o cualquier entrada que sepa importar koma-js.
-import { stat } from 'node:fs/promises';
+// transcripción, traducciones y mapas de profundidad) y guardarlo como CBZ Koma. Lo usan `koma ocr`,
+// `koma depth` y el servidor MCP (`koma mcp`). Abre un CBZ Koma con sus datos, o cualquier entrada que
+// sepa importar koma-js.
+import { existsSync } from 'node:fs';
+import { readFile, rename, rm, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { depthKey, depthResourceName } from './depth.ts';
+import type { DepthEngine } from './depth-node.ts';
+import { bytesSource } from './sources.ts';
+import { ZipReader } from './zip.ts';
 import { analyseBubbles, type DetectedBubble } from './bubbles.ts';
 import { bbox, contains } from './geometry.ts';
 import { canonicalLang } from './lang.ts';
@@ -10,7 +16,7 @@ import { importPath, nodeDecoder, openInput, writeCbzFile } from './node.ts';
 import { detectPanels, orderPanels } from './panels.ts';
 import type { Pixels } from './pixels.ts';
 import type { InputFile } from './import.ts';
-import type { Manifest, Panel, Shape, TextRegion, TranslationFile, TranslationRef } from './types.ts';
+import type { Manifest, Page, Panel, Shape, TextRegion, TranslationFile, TranslationRef } from './types.ts';
 import { assignPanels, StripDetector } from './webtoon.ts';
 import type { OcrEngine } from './ocr-node.ts';
 import type { Lexicon } from './ocr/correct.ts';
@@ -28,6 +34,10 @@ export interface Workspace {
   warnings: string[];
   /** Ya era un cómic Koma. */
   isKoma: boolean;
+  /** Recursos de las extensiones (`koma.pack`, spec §2.5): los mapas de profundidad, por nombre. */
+  pack: Record<string, Uint8Array>;
+  /** Viñetas y textos con los que se calculó el mapa de cada página (id de página → depthKey). */
+  depthKeys: Record<string, string>;
   close(): Promise<void>;
 }
 
@@ -49,8 +59,18 @@ export async function openWorkspace(path: string, opts: { rtl?: boolean; lang?: 
         translations[ref.id] = { ...(await json(f)), id: ref.id, lang: ref.lang };
         hrefs.add(ref.href!);
       }
-      return { path, manifest, translations, warnings: [], isKoma: true, close: input.close,
-        files: input.files.filter((f) => f !== kj && !hrefs.has(f.name)) };
+      const warnings: string[] = [];
+      const pack = await readPacks(path, input.files.find((f) => f.name === 'koma.pack'), warnings);
+      const depthKeys: Record<string, string> = {};
+      // Los mapas que ya traía el cómic se dan por buenos con las viñetas que tiene.
+      for (const pg of manifest.pages) {
+        if (pg.depth && !pack[pg.depth]) { warnings.push(`Falta el mapa de profundidad de la página ${pg.id} (${pg.depth}); se quita.`); delete pg.depth; }
+        if (pg.depth) depthKeys[pg.id] = depthKey(pg);
+      }
+      const ws: Workspace = { path, manifest, translations, warnings, isKoma: true, close: input.close, pack, depthKeys,
+        files: input.files.filter((f) => f !== kj && !hrefs.has(f.name) && f.name !== 'koma.pack') };
+      syncDepthExtension(ws);
+      return ws;
     }
     await input.close();
   }
@@ -60,7 +80,22 @@ export async function openWorkspace(path: string, opts: { rtl?: boolean; lang?: 
     const ref = imp.manifest.translations?.find((r) => r.href === e.name);
     if (ref) translations[ref.id] = e.data as TranslationFile;
   }
-  return { path, manifest: imp.manifest, files: imp.files, translations, warnings: imp.warnings, isKoma: false, close: imp.close };
+  return { path, manifest: imp.manifest, files: imp.files, translations, warnings: imp.warnings, isKoma: false, close: imp.close, pack: {}, depthKeys: {} };
+}
+
+/** Recursos de `koma.pack`: los del externo (`<nombre>.koma.pack`, spec §2.5) y los del interno. */
+async function readPacks(path: string, inner: InputFile | undefined, warnings: string[]): Promise<Record<string, Uint8Array>> {
+  const out: Record<string, Uint8Array> = {};
+  const load = async (bytes: Uint8Array, what: string) => {
+    try {
+      const zip = await ZipReader.open(bytesSource(bytes));
+      for (const name of zip.names()) if (!name.endsWith('/') && !(name in out)) out[name] = await zip.read(name);
+    } catch (e) { warnings.push(`${what} no es un ZIP válido (${(e as Error).message}); se ignora.`); }
+  };
+  const sidecar = /\.cbz$/i.test(path) ? path.replace(/\.cbz$/i, '.koma.pack') : undefined;
+  if (sidecar && existsSync(sidecar)) await load(new Uint8Array(await readFile(sidecar)), 'El koma.pack externo');
+  if (inner) await load(await inner.read(), 'koma.pack');
+  return out;
 }
 
 /** Lo que se escribe junto a koma.json: un fichero por traducción que lo tenga. */
@@ -68,9 +103,27 @@ export function workspaceExtras(ws: Workspace) {
   return (ws.manifest.translations ?? []).filter((r) => r.href && ws.translations[r.id]).map((r) => ({ name: r.href!, data: ws.translations[r.id] }));
 }
 
-/** Guarda el cómic como CBZ Koma (koma.json, traducciones, ComicInfo.xml coherente e imágenes tal cual). */
+/** Lo que va en `koma.pack`: los mapas en uso y los recursos de otras extensiones. */
+export function packEntries(ws: Workspace) {
+  const used = new Set(ws.manifest.pages.map((p) => p.depth).filter(Boolean));
+  return Object.entries(ws.pack).filter(([name]) => used.has(name) || !name.startsWith('depth/')).map(([name, data]) => ({ name, data }));
+}
+
+/**
+ * Guarda el cómic como CBZ Koma (koma.json, traducciones, ComicInfo.xml coherente, imágenes tal cual y
+ * `koma.pack` con los mapas de profundidad).
+ */
 export async function saveWorkspace(ws: Workspace, out: string) {
-  await writeCbzFile(out, ws.manifest, ws.files, workspaceExtras(ws));
+  // A un temporal y después se renombra: las imágenes se leen del CBZ abierto mientras se escribe, y la
+  // salida puede ser ese mismo archivo.
+  const tmp = `${out}.${process.pid}-${Date.now()}.part`;
+  try {
+    await writeCbzFile(tmp, ws.manifest, ws.files, workspaceExtras(ws), { pack: packEntries(ws) });
+    await rename(tmp, out);
+  } catch (e) {
+    await rm(tmp, { force: true });
+    throw e;
+  }
 }
 
 // --- Páginas ---------------------------------------------------------------------------------------
@@ -322,6 +375,78 @@ export function reviewTranslation(ws: Workspace, trId: string, lexicon: Lexicon,
     if (opts.apply && v.fixes.length) file.texts[id] = v.text;
   }
   return out;
+}
+
+// --- Profundidad (extensión depth, spec §10.1) ------------------------------------------------------
+
+/** Si la página tiene mapa y si sigue valiendo para sus viñetas y textos actuales. */
+export function depthState(ws: Workspace, i: number): 'none' | 'ok' | 'stale' {
+  const pg = ws.manifest.pages[i];
+  if (!pg?.depth) return 'none';
+  return ws.depthKeys[pg.id] === depthKey(pg) ? 'ok' : 'stale';
+}
+
+/** PNG del mapa de una página, o undefined. */
+export function depthOf(ws: Workspace, i: number): Uint8Array | undefined {
+  const path = ws.manifest.pages[i]?.depth;
+  return path ? ws.pack[path] : undefined;
+}
+
+/** `extensions` declara depth solo si alguna página tiene mapa (S25). */
+function syncDepthExtension(ws: Workspace) {
+  const has = ws.manifest.pages.some((p) => p.depth);
+  const list = ws.manifest.extensions ?? [];
+  if (has === list.includes('depth')) return;
+  const next = has ? [...list, 'depth'] : list.filter((e) => e !== 'depth');
+  if (next.length) ws.manifest.extensions = next;
+  else delete ws.manifest.extensions;
+}
+
+function forgetDepth(ws: Workspace, path: string | undefined, owner: Page) {
+  if (path?.startsWith('depth/') && !ws.manifest.pages.some((p) => p !== owner && p.depth === path)) delete ws.pack[path];
+}
+
+/** Pone el mapa de una página (PNG gris, spec §10.1), calculado con sus viñetas y textos actuales. */
+export function setDepth(ws: Workspace, i: number, png: Uint8Array, key = depthKey(ws.manifest.pages[i])) {
+  const pg = ws.manifest.pages[i];
+  const name = depthResourceName(pg.id, png);
+  forgetDepth(ws, pg.depth, pg);
+  ws.pack[name] = png;
+  pg.depth = name;
+  ws.depthKeys[pg.id] = key;
+  syncDepthExtension(ws);
+}
+
+/** Quita el mapa de una página. */
+export function clearDepth(ws: Workspace, i: number) {
+  const pg = ws.manifest.pages[i];
+  if (!pg?.depth) return;
+  forgetDepth(ws, pg.depth, pg);
+  delete pg.depth;
+  delete ws.depthKeys[pg.id];
+  syncDepthExtension(ws);
+}
+
+/**
+ * Calcula los mapas de profundidad de las páginas (todas, por defecto) que no lo tienen o lo tienen
+ * desactualizado (con `force`, todas las indicadas). Conviene hacerlo con las viñetas y los textos ya
+ * revisados: cada viñeta se calcula por separado y los textos no cuentan.
+ */
+export async function computeDepth(ws: Workspace, engine: Pick<DepthEngine, 'estimate'>, opts: { pages?: number[]; force?: boolean; onPage?: (i: number, ms: number) => void } = {}) {
+  const pages = (opts.pages ?? ws.manifest.pages.map((_, i) => i)).filter((i) => opts.force || depthState(ws, i) !== 'ok');
+  const scrolled = ws.manifest.metadata?.layout === 'scrolled';
+  const done: { page: number; width: number; height: number; ms: number }[] = [];
+  for (const i of pages) {
+    const pg = ws.manifest.pages[i];
+    const t0 = performance.now();
+    const key = depthKey(pg);
+    const r = await engine.estimate({ image: await pagePixels(ws, i), panels: (pg.panels ?? []).map((v) => v.shape), texts: (pg.texts ?? []).map((t) => t.shape), scrolled });
+    setDepth(ws, i, r.png, key);
+    const ms = Math.round(performance.now() - t0);
+    done.push({ page: i, width: r.width, height: r.height, ms });
+    opts.onPage?.(i, ms);
+  }
+  return done;
 }
 
 /** Nombre sugerido para guardar: `<nombre>.koma.cbz` junto al original. */

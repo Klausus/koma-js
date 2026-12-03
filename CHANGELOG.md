@@ -38,6 +38,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 - OCR (PP-OCRv5): el procesado de koma-studio pasa a koma-js (`readRegion`, líneas, signos «¡» y «¿», guiones, reglas del español, corrección con diccionario, `OCR_MODELS`) y, en Node, `ocrEngine` con ONNX Runtime (dependencia opcional) y los modelos descargados a la caché de koma. `koma ocr` detecta los bocadillos que falten, lee el texto y lo escribe en la transcripción. Revisión con diccionario en español (`DICTIONARIES`, `buildLexicon`, `reviewTexts`; en Node, `loadLexicon`), por defecto en `koma ocr` y en el MCP (`leer_ocr`, `revisar_textos`).
 - Espacio de trabajo en Node (`openWorkspace`, `saveWorkspace`, detectar viñetas y textos, traducciones, OCR) y `renderOverlay` (la página con lo marcado, numerado).
 - Servidor MCP (`koma mcp`): abrir, ver páginas con lo marcado, detectar y corregir viñetas y bocadillos, OCR, textos, traducciones, ficha, índice, validar y guardar. El SDK de MCP y zod son dependencias opcionales.
+- Profundidad y paralaje desde koma-studio:
+  - `DEPTH_MODELS` (Depth Anything V2 Small int8, fp16 y fp32, fijados por commit y huella), `checkDepthOutput`, `depthKey` y `depthResourceName`.
+  - `createParallax`: el paralaje con WebGL2, sin efecto goma (mapa ampliado con los saltos afilados y huecos rellenos con el fondo).
+  - En Node, `depthEngine` con ONNX Runtime. El espacio de trabajo lee y escribe `koma.pack` (también el externo), sabe qué mapas están desactualizados y calcula los que faltan (`computeDepth`).
+  - `koma depth`, y en el MCP `calcular_profundidad` y `ver_profundidad`.
+- `saveWorkspace` escribe a un temporal y lo renombra al final: guardar sobre el CBZ abierto (`koma ocr --force` en un CBZ Koma) lo truncaba mientras se leían sus imágenes.
 - Volver a cortar la tira vertical entre viñetas (`stripCuts`, `stripGaps`, `cutCrosses`, `fitCuts`, `autoCuts`, `planRecut`): cortes actuales, huecos, ajuste de los cortes que parten una viñeta, cortes desde cero con un alto máximo, y el plan de los tramos nuevos (qué trozo de cada original va en cada uno, tramos que se conservan, viñetas y textos reubicados con desbordamiento, índice, ids e imágenes renumerados). Sin píxeles: las imágenes las compone quien lo usa.
 
 ### 0.1.0

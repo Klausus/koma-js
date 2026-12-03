@@ -1,7 +1,8 @@
 // Servidor MCP de koma (`koma mcp`, por la entrada y salida estándar): herramientas para que una IA
 // (Claude Desktop, Claude Code…) prepare cómics con koma-js: abrir, ver las páginas con las viñetas y
 // los bocadillos marcados, detectarlos y corregirlos, leer el texto con OCR, revisarlo, traducir,
-// completar la ficha y el índice, validar y guardar. Lo pesado (detectar, OCR) lo hace koma-js; la IA
+// completar la ficha y el índice, calcular la profundidad para el paralaje, validar y guardar. Lo pesado
+// (detectar, OCR, profundidad) lo hace koma-js; la IA
 // revisa a ojo y corrige. Las páginas se numeran desde 1 y las coordenadas van en proporción de la
 // página (0–1), como en la especificación Koma.
 import { tmpdir } from 'node:os';
@@ -10,14 +11,18 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import jpeg from 'jpeg-js';
 import { canonicalLang } from './lang.ts';
+import { nodeDecoder } from './node.ts';
+import type { Pixels } from './pixels.ts';
+import { resizeArea } from './transform.ts';
 import { renderOverlay } from './overlay.ts';
 import { orderPanels } from './panels.ts';
 import type { ContentsEntry, Manifest, Shape, TextRegion } from './types.ts';
 import {
-  addTranslation, allTexts, reviewTranslation, detectPanelsIn, detectTextsIn, linkTexts, newId, ocrTexts, openWorkspace, orderTexts,
-  pagePixels, roundShape, saveWorkspace, suggestedOutput, transcription, type Workspace,
+  addTranslation, allTexts, clearDepth, computeDepth, depthOf, depthState, reviewTranslation, detectPanelsIn, detectTextsIn, linkTexts, newId,
+  ocrTexts, openWorkspace, orderTexts, pagePixels, roundShape, saveWorkspace, suggestedOutput, transcription, type Workspace,
 } from './workspace.ts';
 import type { OcrEngine } from './ocr-node.ts';
+import type { DepthEngine } from './depth-node.ts';
 
 const INSTRUCTIONS = `Herramientas para preparar cómics, mangas y webtoons en formato Koma (CBZ con viñetas, regiones de texto y traducciones).
 
@@ -27,12 +32,16 @@ Flujo habitual:
 3. detectar_textos; ver_pagina con marcas «textos» y corregir con fijar_textos (bocadillos que faltan, que sobran —dibujo marcado como bocadillo— o mal ajustados; cartelas y onomatopeyas también son textos).
 4. leer_ocr (indica el idioma de las imágenes si el cómic no tiene transcripción; en español revisa con diccionario lo leído); revisar con ver_textos —y revisar_textos para lo corregido a mano— y corregir con escribir_textos en la transcripción.
 5. Traducir: anadir_traduccion con el idioma de destino y escribir_textos con la traducción de cada texto. Traduce como un traductor de cómic: tono de cada personaje, nombres coherentes, frases repartidas entre bocadillos, onomatopeyas adaptadas.
-6. editar_ficha y editar_indice si hace falta; validar; guardar.
+6. editar_ficha y editar_indice si hace falta.
+7. Si se pide paralaje: calcular_profundidad, con las viñetas y los textos ya revisados (cada viñeta se calcula por separado y los textos quedan quietos; si después cambian, el mapa queda desactualizado y hay que recalcularlo). Comprueba con ver_profundidad que las figuras salen más claras (cerca) que el fondo.
+8. validar; guardar.
 
 Convenciones: las páginas se numeran desde 1. Las formas van en proporción de la página (0–1): {"type":"rect","x","y","w","h"}, {"type":"ellipse","cx","cy","rx","ry"} o {"type":"polygon","points":[[x,y],…]}. En ver_pagina, las viñetas salen en rojo y los textos en azul, numerados en orden de lectura; la respuesta trae también sus ids y formas. Revisa siempre a ojo lo detectado: es automático y se equivoca. Para ver un detalle, usa la zona de ver_pagina. Nada se guarda en el disco hasta llamar a guardar.`;
 
 const comics = new Map<string, Workspace>();
 const engines = new Map<string, OcrEngine>();
+let depthEngineP: Promise<DepthEngine> | undefined;
+const DEPTH_LABEL = { none: 'sin mapa', ok: 'al día', stale: 'desactualizado' } as const;
 
 function getComic(id: string): Workspace {
   const ws = comics.get(id);
@@ -66,6 +75,10 @@ function summary(ws: Workspace, id: string) {
     textos: total,
     paginas_sin_vinetas: m.pages.flatMap((p, i) => (p.panels?.length ? [] : [i + 1])),
     paginas_sin_textos: m.pages.flatMap((p, i) => (p.texts?.length ? [] : [i + 1])),
+    profundidad: {
+      con_mapa: m.pages.filter((p) => p.depth).length,
+      desactualizadas: m.pages.flatMap((_, i) => (depthState(ws, i) === 'stale' ? [i + 1] : [])),
+    },
     traducciones: (m.translations ?? []).map((r) => ({ id: r.id, idioma: r.lang, tipo: r.lettering === 'image' ? 'transcripción (texto de las imágenes)' : 'traducción', ...(r.label ? { nombre: r.label } : {}), escritos: `${Object.keys(ws.translations[r.id]?.texts ?? {}).length} de ${total}` })),
     ficha: m.metadata ?? {},
     indice: m.contents ?? [],
@@ -78,7 +91,7 @@ function pageInfo(ws: Workspace, i: number, tr?: string) {
   const panels = pg.panels ?? [];
   const orig = ws.manifest.translations?.find((r) => r.lettering === 'image');
   return {
-    pagina: i + 1, id: pg.id, ancho: pg.width, alto: pg.height,
+    pagina: i + 1, id: pg.id, ancho: pg.width, alto: pg.height, profundidad: DEPTH_LABEL[depthState(ws, i)],
     vinetas: panels.map((v, k) => ({ n: k + 1, id: v.id, forma: v.shape })),
     textos: (pg.texts ?? []).map((t, k) => ({
       n: k + 1, id: t.id, tipo: t.kind, forma: t.shape,
@@ -400,19 +413,76 @@ export async function serveMcp() {
 
   server.registerTool('guardar', {
     title: 'Guardar',
-    description: 'Guarda el cómic como CBZ Koma (koma.json, traducciones, ComicInfo.xml coherente e imágenes sin recomprimir). Por defecto, <nombre>.koma.cbz junto al original; no sobrescribe un archivo que exista salvo con sobrescribir.',
+    description: 'Guarda el cómic como CBZ Koma (koma.json, traducciones, ComicInfo.xml coherente, imágenes sin recomprimir y koma.pack con los mapas de profundidad). Por defecto, <nombre>.koma.cbz junto al original; no sobrescribe un archivo que exista salvo con sobrescribir.',
     inputSchema: { comic, ruta: z.string().optional(), sobrescribir: z.boolean().optional() },
     annotations: { destructiveHint: true },
   }, tool(async ({ comic: c, ruta, sobrescribir }: { comic: string; ruta?: string; sobrescribir?: boolean }) => {
     const ws = getComic(c);
     const out = resolve(ruta ?? suggestedOutput(ws));
     if (existsSync(out) && !sobrescribir) throw new Error(`Ya existe ${out}. Para sobrescribirlo, pide confirmación al usuario y usa sobrescribir: true, o elige otra ruta.`);
-    // Si se sobrescribe el archivo abierto, se escribe aparte y se sustituye al final.
-    const tmp = `${out}.koma-tmp`;
-    await saveWorkspace(ws, tmp);
-    const { rename } = await import('node:fs/promises');
-    await rename(tmp, out);
+    // Se escribe aparte y se sustituye al final (también si es el archivo abierto).
+    await saveWorkspace(ws, out);
     return ok({ guardado: out });
+  }));
+
+  server.registerTool('calcular_profundidad', {
+    title: 'Calcular la profundidad (paralaje)',
+    description: 'Calcula en este equipo (Depth Anything V2 Small; 27 MB que se descargan la primera vez) los mapas de profundidad para el efecto de paralaje al leer (extensión depth). Viñeta a viñeta y sin contar los textos: hazlo con las viñetas y los textos ya revisados. Por defecto, solo las páginas sin mapa o con el mapa desactualizado. Unos segundos por página. Con quitar, borra los mapas.',
+    inputSchema: {
+      comic, paginas: pages,
+      recalcular: z.boolean().optional().describe('Recalcular también los mapas al día'),
+      quitar: z.boolean().optional().describe('Quitar los mapas en lugar de calcularlos'),
+    },
+  }, tool(async ({ comic: c, paginas, recalcular, quitar }: { comic: string; paginas?: number[]; recalcular?: boolean; quitar?: boolean }) => {
+    const ws = getComic(c);
+    const list = pagesArg(ws, paginas);
+    if (quitar) {
+      for (const i of list) clearDepth(ws, i);
+      return ok({ quitados: list.length, con_mapa: ws.manifest.pages.filter((p) => p.depth).length });
+    }
+    if (!depthEngineP) {
+      const { depthEngine } = await import('./depth-node.ts');
+      depthEngineP = depthEngine();
+      depthEngineP.catch(() => { depthEngineP = undefined; });
+    }
+    const engine = await depthEngineP;
+    const t0 = Date.now();
+    const done = await computeDepth(ws, engine, { pages: list, force: recalcular });
+    return ok({
+      calculadas: done.map((d) => ({ pagina: d.page + 1, mapa: `${d.width}×${d.height}`, ms: d.ms })),
+      ya_al_dia: list.length - done.length,
+      sin_vinetas: list.filter((i) => !ws.manifest.pages[i].panels?.length).map((i) => i + 1),
+      segundos: Math.round((Date.now() - t0) / 100) / 10,
+    });
+  }));
+
+  server.registerTool('ver_profundidad', {
+    title: 'Ver el mapa de profundidad',
+    description: 'La página y su mapa de profundidad, uno junto al otro (blanco = cerca, negro = lejos; las calles y lo que no es viñeta, negro). Sirve para comprobar que las figuras salen delante del fondo.',
+    inputSchema: {
+      comic, pagina: z.number().int().describe('Página (desde 1)'),
+      tamano: z.number().int().min(300).max(2400).optional().describe('Alto de la imagen en píxeles (por defecto 900)'),
+    },
+    annotations: { readOnlyHint: true },
+  }, tool(async ({ comic: c, pagina, tamano }: { comic: string; pagina: number; tamano?: number }) => {
+    const ws = getComic(c);
+    const i = pageIndex(ws, pagina);
+    const png = depthOf(ws, i);
+    if (!png) throw new Error(`La página ${pagina} no tiene mapa de profundidad: calcúlalo con calcular_profundidad.`);
+    const map = await nodeDecoder(png, 'depth.png');
+    if (!map) throw new Error('El mapa de profundidad no se puede leer.');
+    const page = await pagePixels(ws, i);
+    const h = Math.min(tamano ?? 900, page.height);
+    const scaled = (px: Pixels) => resizeArea(px, Math.max(1, Math.round((px.width * h) / px.height)), h);
+    const a = scaled(page), b = scaled(map), gap = 8;
+    const W = a.width + gap + b.width;
+    const data = new Uint8Array(W * h * 4).fill(255);
+    for (let y = 0; y < h; y++) {
+      data.set(a.data.subarray(y * a.width * 4, (y + 1) * a.width * 4), y * W * 4);
+      data.set(b.data.subarray(y * b.width * 4, (y + 1) * b.width * 4), (y * W + a.width + gap) * 4);
+    }
+    const bytes = jpeg.encode({ data, width: W, height: h }, 82).data;
+    return { content: [{ type: 'image' as const, data: Buffer.from(bytes).toString('base64'), mimeType: 'image/jpeg' }, ok({ pagina, estado: DEPTH_LABEL[depthState(ws, i)] }).content[0]] };
   }));
 
   server.registerTool('cerrar', {
@@ -429,14 +499,18 @@ export async function serveMcp() {
   server.registerPrompt('preparar_comic', {
     title: 'Preparar un cómic',
     description: 'Prepara un cómic de principio a fin: viñetas, textos, OCR, revisión y, si se pide, traducción.',
-    argsSchema: { ruta: z.string().describe('Ruta del cómic'), traducir_a: z.string().optional().describe('Idioma al que traducir (opcional)') },
-  }, ({ ruta, traducir_a }: { ruta: string; traducir_a?: string }) => ({
+    argsSchema: {
+      ruta: z.string().describe('Ruta del cómic'),
+      traducir_a: z.string().optional().describe('Idioma al que traducir (opcional)'),
+      paralaje: z.string().optional().describe('«sí» para calcular también la profundidad para el paralaje'),
+    },
+  }, ({ ruta, traducir_a, paralaje }: { ruta: string; traducir_a?: string; paralaje?: string }) => ({
     messages: [{ role: 'user' as const, content: { type: 'text' as const, text:
-      `Prepara el cómic ${ruta} con las herramientas de koma: ábrelo; detecta las viñetas y revísalas página a página con ver_pagina, corrigiendo con fijar_vinetas; detecta los bocadillos y cartelas y revísalos igual (corrige con fijar_textos los que falten, sobren o no encajen); lee el texto con OCR y revisa la transcripción, sobre todo lo de poca seguridad; ${traducir_a ? `tradúcelo a ${traducir_a} con anadir_traduccion y escribir_textos, como un traductor de cómic; ` : ''}valida y guárdalo. Ve contándome qué corriges.` } }],
+      `Prepara el cómic ${ruta} con las herramientas de koma: ábrelo; detecta las viñetas y revísalas página a página con ver_pagina, corrigiendo con fijar_vinetas; detecta los bocadillos y cartelas y revísalos igual (corrige con fijar_textos los que falten, sobren o no encajen); lee el texto con OCR y revisa la transcripción, sobre todo lo de poca seguridad; ${traducir_a ? `tradúcelo a ${traducir_a} con anadir_traduccion y escribir_textos, como un traductor de cómic; ` : ''}${paralaje && !/^no?$/i.test(paralaje.trim()) ? 'con las viñetas y los textos ya revisados, calcula la profundidad para el paralaje y comprueba algunas páginas con ver_profundidad; ' : ''}valida y guárdalo. Ve contándome qué corriges.` } }],
   }));
 
   // Se cierra todo al terminar.
-  const closeAll = async () => { for (const e of engines.values()) await e.close().catch(() => {}); for (const ws of comics.values()) await ws.close().catch(() => {}); };
+  const closeAll = async () => { for (const e of engines.values()) await e.close().catch(() => {}); if (depthEngineP) await (await depthEngineP.catch(() => undefined))?.close().catch(() => {}); for (const ws of comics.values()) await ws.close().catch(() => {}); };
   process.on('SIGINT', () => { closeAll().finally(() => process.exit(0)); });
   await server.connect(new StdioServerTransport());
 }

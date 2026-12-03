@@ -144,3 +144,92 @@ test('revisión con diccionario: corrige lo claro, señala lo desconocido y vale
     void ref;
   } finally { await ws.close(); }
 });
+
+test('profundidad: calcula con un motor, guarda en koma.pack, se reabre al día y se desactualiza al cambiar las viñetas', async () => {
+  const { computeDepth, depthState, depthOf, clearDepth } = await import('../src/workspace.ts');
+  const { encodeDepthPng, estimateDepth } = await import('../src/depth.ts');
+  // Motor falso: más cerca cuanto más abajo (sin modelo).
+  const fake = { estimate: async (input: Parameters<typeof estimateDepth>[0]) => {
+    const map = await estimateDepth(input, async (t) => Float32Array.from({ length: t.width * t.height }, (_, i) => Math.floor(i / t.width)));
+    return { png: encodeDepthPng(map), width: map.width, height: map.height };
+  } };
+  const ws = await openWorkspace(EXAMPLE);
+  const dir = tmp();
+  try {
+    const done = await computeDepth(ws, fake, { pages: [0, 1] });
+    assert.equal(done.length, 2);
+    assert.equal(depthState(ws, 0), 'ok');
+    assert.equal(depthState(ws, 2), 'none');
+    assert.ok(ws.manifest.extensions?.includes('depth'));
+    assert.match(ws.manifest.pages[0].depth!, /^depth\/.+-[0-9a-f]{8}\.png$/);
+    // Ya al día: no se recalcula.
+    assert.equal((await computeDepth(ws, fake, { pages: [0] })).length, 0);
+    const out = join(dir, 'out.cbz');
+    await saveWorkspace(ws, out);
+    assert.deepEqual(validatePackage(openCbz(out)).issues.filter((i) => i.level === 'error'), []);
+    const again = await openWorkspace(out);
+    try {
+      assert.equal(depthState(again, 0), 'ok');
+      assert.deepEqual(depthOf(again, 1), depthOf(ws, 1));
+      assert.ok(!again.files.some((f) => f.name === 'koma.pack'));
+      // Cambiar las viñetas deja el mapa desactualizado.
+      again.manifest.pages[0].panels![0].shape = { type: 'rect', x: 0, y: 0, w: 1, h: 1 };
+      assert.equal(depthState(again, 0), 'stale');
+      clearDepth(again, 0); clearDepth(again, 1);
+      assert.equal(again.manifest.extensions?.includes('depth') ?? false, false);
+      // Guardar sobre el mismo archivo que está abierto.
+      await saveWorkspace(again, out);
+    } finally { await again.close(); }
+    const last = await openWorkspace(out);
+    try {
+      assert.equal(last.manifest.pages.filter((p) => p.depth).length, 0);
+      assert.deepEqual(validatePackage(openCbz(out)).issues.filter((i) => i.level === 'error'), []);
+    } finally { await last.close(); }
+  } finally { await ws.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('servidor MCP: profundidad (ver el mapa de un cómic que lo trae)', async () => {
+  const { computeDepth } = await import('../src/workspace.ts');
+  const { encodeDepthPng, estimateDepth } = await import('../src/depth.ts');
+  const fake = { estimate: async (input: Parameters<typeof estimateDepth>[0]) => {
+    const map = await estimateDepth(input, async (t) => Float32Array.from({ length: t.width * t.height }, (_, i) => i % t.width));
+    return { png: encodeDepthPng(map), width: map.width, height: map.height };
+  } };
+  const dir = tmp();
+  const cbz = join(dir, 'con-mapas.cbz');
+  const ws = await openWorkspace(EXAMPLE);
+  try { await computeDepth(ws, fake, { pages: [0] }); await saveWorkspace(ws, cbz); } finally { await ws.close(); }
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const client = new Client({ name: 'prueba', version: '0' });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [new URL('../src/cli.ts', import.meta.url).pathname, 'mcp'] }));
+  try {
+    const { tools } = await client.listTools();
+    for (const t of ['calcular_profundidad', 'ver_profundidad']) assert.ok(tools.some((x) => x.name === t), t);
+    const text = (r: unknown) => ((r as { content: { type: string; text?: string }[] }).content).find((c) => c.type === 'text')!.text!;
+    const opened = JSON.parse(text(await client.callTool({ name: 'abrir_comic', arguments: { ruta: cbz } })));
+    assert.equal(opened.profundidad.con_mapa, 1);
+    const view = await client.callTool({ name: 'ver_profundidad', arguments: { comic: opened.comic, pagina: 1, tamano: 400 } });
+    const content = view.content as { type: string; mimeType?: string; data?: string; text?: string }[];
+    assert.equal(content[0].type, 'image');
+    assert.equal(JSON.parse(content[1].text!).estado, 'al día');
+    const none = await client.callTool({ name: 'ver_profundidad', arguments: { comic: opened.comic, pagina: 2 } });
+    assert.equal(none.isError, true);
+    const removed = JSON.parse(text(await client.callTool({ name: 'calcular_profundidad', arguments: { comic: opened.comic, quitar: true } })));
+    assert.equal(removed.con_mapa, 0);
+  } finally { await client.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+if (process.env.KOMA_TEST_DEPTH) {
+  test('profundidad real con Depth Anything V2 Small (descarga el modelo)', async () => {
+    const { depthEngine } = await import('../src/depth-node.ts');
+    const { computeDepth, depthOf } = await import('../src/workspace.ts');
+    const ws = await openWorkspace(EXAMPLE);
+    const engine = await depthEngine();
+    try {
+      const done = await computeDepth(ws, engine, { pages: [0] });
+      assert.equal(done.length, 1);
+      assert.ok(depthOf(ws, 0)!.length > 1000);
+    } finally { await engine.close(); await ws.close(); }
+  });
+}

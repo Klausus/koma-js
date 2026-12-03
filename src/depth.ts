@@ -240,3 +240,38 @@ export function motionMask(panels: Shape[], texts: Shape[], W: number, H: number
   }
   return { weight, owner };
 }
+
+/**
+ * Comprueba la salida del modelo: con valores no finitos o plana no sirve (drivers que calculan mal en
+ * fp16, por ejemplo). Lanza un error si es así.
+ */
+export function checkDepthOutput(d: Float32Array): void {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < d.length; i += 7) {
+    const v = d[i];
+    if (!Number.isFinite(v)) throw new Error('resultado anómalo (valores no finitos)');
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (!(hi - lo > 1e-6)) throw new Error('resultado anómalo (mapa plano)');
+}
+
+/**
+ * Huella de lo que determina el mapa de una página: sus viñetas y sus textos. Si cambia después de
+ * calcular el mapa, el mapa está desactualizado.
+ */
+export function depthKey(page: { panels?: { shape: Shape }[]; texts?: { shape: Shape }[] }): string {
+  return JSON.stringify([(page.panels ?? []).map((p) => p.shape), (page.texts ?? []).map((t) => t.shape)]);
+}
+
+/** Huella corta (FNV-1a) de unos bytes. */
+function hash8(b: Uint8Array): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/** Nombre del mapa de una página dentro de `koma.pack`: cambia si cambia el contenido (`depth/p3-1a2b3c4d.png`). */
+export function depthResourceName(pageId: string, png: Uint8Array): string {
+  return `depth/${pageId.replace(/[^\p{L}\p{N}._-]+/gu, '-')}-${hash8(png)}.png`;
+}

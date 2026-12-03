@@ -514,3 +514,5 @@ export async function writeCbzFile(path: string, manifest: Manifest, files: Inpu
 
 export { ensureOcrModel, komaCacheDir, loadLexicon, ocrEngine } from './ocr-node.ts';
 export type { OcrEngine } from './ocr-node.ts';
+export { depthEngine, ensureDepthModel } from './depth-node.ts';
+export type { DepthEngine } from './depth-node.ts';

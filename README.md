@@ -292,19 +292,38 @@ Lee con PP-OCRv5 (PaddlePaddle, Apache-2.0), en tu equipo, el texto de los bocad
 - **En español se revisa con diccionario** (`--no-dict` para no hacerlo): el Hunspell de LibreOffice del país de la etiqueta (`es-MX` → México; 23 países) y las 50.000 palabras más usadas en subtítulos (FrequencyWords). Corrige lo claro (un acento, una letra confundida o de más, «¡» leído como «I») y avisa de las palabras que no están en el diccionario; los nombres que se repiten valen. Los diccionarios (1,4 MB) se descargan la primera vez a la misma caché.
 - Desde código: `ocrEngine(lang)`, `loadLexicon(lang)` y `readRegion` (koma-js/node), o el procesado universal (`readRegion`, `cleanSpanish`, `correctSpanish`…) con tu propio motor.
 
+### Profundidad y paralaje
+
+```sh
+npx koma depth "Tomo 1.koma.cbz" --force     # mapas de las páginas que no tienen, en el mismo archivo
+```
+
+Calcula, en tu equipo, los mapas de profundidad del efecto de paralaje (extensión `depth`, spec §10.1) con Depth Anything V2 Small (Apache-2.0), y los guarda en `koma.pack`. Es el mismo cálculo que el del editor koma-studio: viñeta a viñeta, normalizado en cada una y sin contar los textos. Por eso conviene tener antes las viñetas y los textos revisados.
+
+- Solo calcula las páginas sin mapa o con el mapa desactualizado (las viñetas o los textos cambiaron después). `--force` recalcula también los que están al día y permite sobrescribir el CBZ.
+- Otras opciones: `--pages 1-5,8` para elegir páginas; `--panels` detecta antes las viñetas que falten; `--clear` quita los mapas.
+- Necesita `onnxruntime-node`. El modelo int8 (27 MB) se descarga la primera vez a la caché de koma, fijado por commit y comprobado por su huella; `--precision fp16|fp32` usa los otros (50 y 99 MB).
+- Va a 1,3 s por página en la CPU de un Mac con A18 Pro, y queda a 2–6 niveles de gris de lo que calcula el editor en la GPU.
+- Desde código, en Node: `depthEngine()` y `computeDepth(ws, engine)` (koma-js/node).
+- Para leer, `createParallax(canvas, { image, depth, panels, texts })` pinta el paralaje de una página con WebGL2 en cualquier lector web. Recibe la imagen y el mapa ya decodificados y devuelve `draw(x, y)`, con la postura (−1…1) por la intensidad.
+  - Deja quietos los bordes, las calles y los textos, y nunca mezcla viñetas.
+  - Sin efecto goma: amplía el mapa afilando los saltos entre una figura y su fondo, y rellena con el fondo el hueco que deja una figura al moverse.
+  - Lo usa koma-studio.
+
 ### Servidor MCP (para una IA)
 
 `koma mcp` es un servidor [MCP](https://modelcontextprotocol.io) por la entrada y salida estándar: una IA con visión prepara el cómic con herramientas de koma-js, revisando a ojo lo que se detecta automáticamente.
 
 | Herramienta | Qué hace |
 |---|---|
-| `abrir_comic`, `resumen`, `cerrar` | Abrir un CBZ, una carpeta, un CBR, un PDF, un EPUB…; su estado (páginas sin viñetas o sin textos, traducciones y cuánto llevan) |
+| `abrir_comic`, `resumen`, `cerrar` | Abrir un CBZ, una carpeta, un CBR, un PDF, un EPUB…; su estado (páginas sin viñetas o sin textos, mapas de profundidad, traducciones y cuánto llevan) |
 | `ver_pagina` | La página o una zona con las viñetas (rojo) y los textos (azul) dibujados y numerados en orden de lectura, y la lista de sus ids, formas y textos |
 | `detectar_vinetas`, `fijar_vinetas` | Detectarlas (en una tira vertical, la tira entera) y corregirlas en una página |
 | `detectar_textos`, `fijar_textos` | Detectar bocadillos y cartelas, y corregirlos (añadir los que faltan, quitar los que sobran, ajustar formas y tipos) |
 | `leer_ocr`, `ver_textos`, `escribir_textos` | OCR con la seguridad de cada texto (en español, revisado con diccionario); revisar y escribir la transcripción o una traducción |
 | `revisar_textos` | Revisión con diccionario (español) de la transcripción o de una traducción: correcciones claras y palabras desconocidas; con `aplicar`, las escribe |
 | `anadir_traduccion` | Una traducción nueva (la traduce la propia IA) |
+| `calcular_profundidad`, `ver_profundidad` | Mapas de profundidad para el paralaje (los que faltan o están desactualizados; también quitarlos), y la página junto a su mapa para comprobarlo |
 | `editar_ficha`, `editar_indice` | Metadatos e índice de capítulos |
 | `validar`, `guardar` | Validador de referencia y CBZ Koma (no sobrescribe sin pedirlo) |
 
@@ -337,7 +356,9 @@ Nada se escribe en el disco hasta `guardar`. Necesita `@modelcontextprotocol/sdk
 | `book.strip()` + `stripY()` | Disposición de la tira vertical y posición de cada forma (spec §6.5). |
 | `book.depthMap(i)`, `book.packFile(ruta)` | Mapa de profundidad de una página (extensión `depth`, spec §10.1) y recursos de `koma.pack` (§2.5), externo primero. |
 | `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). Con `pack`, escribe `koma.pack` sin comprimir; `buildPack` lo construye suelto. |
-| `estimateDepth(página, infer)`, `motionMask`, `encodeDepthPng` | Profundidad por viñeta para el paralaje (spec §10.1), con el modelo que aporta quien llama, y máscara de movimiento del lector (universales). |
+| `estimateDepth(página, infer)`, `motionMask`, `encodeDepthPng`, `DEPTH_MODELS` | Profundidad por viñeta para el paralaje (spec §10.1), con el modelo que aporta quien llama, máscara de movimiento del lector y modelos Depth Anything V2 Small fijados por commit y huella (universales). `depthKey` y `depthResourceName`: huella de viñetas y textos (para saber si un mapa está al día) y nombre del mapa en `koma.pack`. |
+| `createParallax(canvas, página)` | Paralaje de una página con WebGL2, para lectores web. |
+| `depthEngine()`, `computeDepth(ws, engine)` (`koma-js/node`) | Profundidad en Node con ONNX Runtime (lo usan `koma depth` y `koma mcp`). |
 | `importAcbf(files)`, `parseXml` | Importador de ACBF y lector de XML mínimo (universales). |
 | `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |
 | `importMokuro(files, mokuro)` | Importador de Mokuro: volumen + contenido del `.mokuro` (universal). |
@@ -389,4 +410,4 @@ Requiere Node.js 22.18 o posterior, que ejecuta TypeScript sin compilar.
 
 ## Licencia
 
-MIT o Apache-2.0, a tu elección: [`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE). El OCR usa ONNX Runtime (MIT) y descarga los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0); la revisión con diccionario, nspell (MIT), y descarga los diccionarios de LibreOffice (RLA-ES: MPL 1.1, LGPL 3 o GPL 3) y la lista de FrequencyWords (CC BY-SA 4.0); el servidor MCP, el SDK oficial de MCP (MIT) y zod (MIT). Los datos normativos incluidos derivan en parte de Unicode CLDR (Unicode License v3); ver [`LICENSE.md` de koma](https://github.com/Klausus/koma/blob/main/LICENSE.md).
+MIT o Apache-2.0, a tu elección: [`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE). El OCR usa ONNX Runtime (MIT) y descarga los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0); la revisión con diccionario, nspell (MIT), y descarga los diccionarios de LibreOffice (RLA-ES: MPL 1.1, LGPL 3 o GPL 3) y la lista de FrequencyWords (CC BY-SA 4.0); la profundidad descarga Depth Anything V2 Small (Apache-2.0); el servidor MCP, el SDK oficial de MCP (MIT) y zod (MIT). Los datos normativos incluidos derivan en parte de Unicode CLDR (Unicode License v3); ver [`LICENSE.md` de koma](https://github.com/Klausus/koma/blob/main/LICENSE.md).

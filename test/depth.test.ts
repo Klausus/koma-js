@@ -129,3 +129,18 @@ test('koma.pack externo: tiene prioridad sobre el interno; un pack comprimido se
   assert.equal(await b2.depthMap(0), undefined);
   assert.ok(b2.warnings.some((w) => w.includes('comprimido')));
 });
+
+test('huella de viñetas y textos, nombre del mapa y comprobación de la salida del modelo', async () => {
+  const { checkDepthOutput, depthKey, depthResourceName, DEPTH_MODELS, depthModel } = await import('../src/index.ts');
+  const page = { panels: [{ shape: { type: 'rect' as const, x: 0, y: 0, w: 1, h: 0.5 } }], texts: [] };
+  assert.equal(depthKey(page), depthKey(structuredClone(page)));
+  assert.notEqual(depthKey(page), depthKey({ panels: [{ shape: { type: 'rect', x: 0, y: 0, w: 1, h: 0.6 } }] }));
+  const a = depthResourceName('p 1/á', new Uint8Array([1, 2, 3])), b = depthResourceName('p 1/á', new Uint8Array([1, 2, 4]));
+  assert.match(a, /^depth\/p-1-á-[0-9a-f]{8}\.png$/);
+  assert.notEqual(a, b);
+  assert.throws(() => checkDepthOutput(new Float32Array(100).fill(3)), /plano/);
+  assert.throws(() => checkDepthOutput(Float32Array.from({ length: 100 }, (_, i) => (i === 7 ? NaN : i))), /no finitos/);
+  checkDepthOutput(Float32Array.from({ length: 100 }, (_, i) => i));
+  assert.deepEqual(DEPTH_MODELS.map((m) => m.precision), ['int8', 'fp16', 'fp32']);
+  assert.equal(depthModel().precision, 'int8');
+});

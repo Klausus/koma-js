@@ -12,6 +12,7 @@ const HELP = `Uso:
   koma info <archivo.cbz> [--lang <idiomas>] [--json]
   koma import <carpeta|archivo.cbz|archivo.cbr|archivo.pdf|libro.epub|libro.acbf|libro.divina|volumen.mokuro> [opciones]
   koma ocr <archivo.cbz|carpeta|…> --lang <idioma> [opciones]
+  koma depth <archivo.cbz|carpeta|…> [opciones]
   koma mcp
 
 ocr      Lee con OCR (PP-OCRv5, en tu equipo) el texto de los bocadillos y lo escribe en la
@@ -30,9 +31,24 @@ ocr      Lee con OCR (PP-OCRv5, en tu equipo) el texto de los bocadillos y lo es
                                 descargan la primera vez): corrige lo claro y avisa de lo desconocido
            --json               Lo leído, en JSON
 
+depth    Calcula los mapas de profundidad para el paralaje (extensión depth, spec §10.1) con Depth
+         Anything V2 Small, en tu equipo, viñeta a viñeta y sin contar los textos: conviene tener
+         antes las viñetas y los textos revisados. Solo las páginas sin mapa o con el mapa
+         desactualizado (las viñetas o los textos cambiaron después). El modelo se descarga la primera
+         vez (27 MB) a la caché de koma. Necesita onnxruntime-node.
+           -o, --output <f>     CBZ de salida (por defecto, <nombre>.koma.cbz; si ya era Koma, el mismo
+                                archivo con --force)
+           --pages <lista>      Solo esas páginas (1-based: 1-5,8)
+           --panels             Detectar antes las viñetas en las páginas que no tienen
+           --precision <p>      int8 (por defecto, el mejor en la CPU), fp16 o fp32
+           --force              Recalcular también los mapas al día, y sobrescribir el CBZ de salida
+           --clear              Quitar los mapas (de --pages o de todas) en lugar de calcularlos
+           --json               Resultado en JSON
+
 mcp      Servidor MCP (por la entrada y salida estándar) para que una IA (Claude Desktop, Claude
          Code…) prepare cómics: ver páginas con las viñetas y los bocadillos marcados, detectarlos y
-         corregirlos, OCR, textos, traducciones, índice, validar y guardar.
+         corregirlos, OCR, textos, traducciones, índice, profundidad para el paralaje, validar y
+         guardar.
 
 info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección de lectura,
          páginas, viñetas, regiones de texto y traducciones, y cuál se elegiría.
@@ -86,7 +102,7 @@ import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
 const argv = process.argv.slice(2);
 const flags = new Map<string, string | true>();
 const positional: string[] = [];
-const VALUED = new Set(['--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue', '--preset', '--format', '--quality', '--max-height', '--max-width']);
+const VALUED = new Set(['--pages', '--precision', '--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue', '--preset', '--format', '--quality', '--max-height', '--max-width']);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (VALUED.has(a)) flags.set(a, argv[++i] ?? '');
@@ -98,7 +114,7 @@ const [cmd, target] = positional;
 if (cmd === 'mcp' && !flags.has('-h') && !flags.has('--help')) {
   const { serveMcp } = await import('./mcp.ts');
   await serveMcp();
-} else if (!target || flags.has('-h') || flags.has('--help') || !['info', 'import', 'ocr'].includes(cmd)) {
+} else if (!target || flags.has('-h') || flags.has('--help') || !['info', 'import', 'ocr', 'depth'].includes(cmd)) {
   console.log(HELP);
   process.exit(cmd && target ? 2 : flags.has('-h') || flags.has('--help') ? 0 : 2);
 }
@@ -107,6 +123,7 @@ try {
   if (cmd === 'mcp') { /* el servidor sigue hasta que se cierra la entrada */ }
   else if (cmd === 'info') await info(target);
   else if (cmd === 'ocr') await doOcr(target);
+  else if (cmd === 'depth') await doDepth(target);
   else await doImport(target);
 } catch (e) {
   console.error(`Error: ${(e as Error).message}`);
@@ -320,6 +337,61 @@ async function doOcr(input: string) {
     if (unknown.length) log(`  Palabras que no están en el diccionario (míralas): ${unknown.slice(0, 12).join(', ')}${unknown.length > 12 ? '…' : ''}.`);
     await saveWorkspace(ws, out);
     if (quiet) console.log(JSON.stringify({ output: out, lang, results }, null, 2));
+    else console.log(`Guardado: ${out}`);
+  } finally {
+    await ws.close();
+  }
+}
+
+/** Lista de páginas 1-based («1-5,8») a índices, dentro de [0, n). */
+function parsePages(spec: string, n: number): number[] {
+  const out = new Set<number>();
+  for (const part of spec.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+    if (!m) throw new Error(`Páginas no válidas: «${part}» (ejemplo: 1-5,8).`);
+    const a = Number(m[1]), b = Number(m[2] ?? m[1]);
+    if (a < 1 || b > n || a > b) throw new Error(`Páginas fuera de rango: «${part}» (hay ${n}).`);
+    for (let i = a; i <= b; i++) out.add(i - 1);
+  }
+  return [...out].sort((x, y) => x - y);
+}
+
+// --- koma depth ---
+async function doDepth(input: string) {
+  const { depthEngine } = await import('./depth-node.ts');
+  const { clearDepth, computeDepth, depthState, detectPanelsIn, openWorkspace, saveWorkspace, suggestedOutput } = await import('./workspace.ts');
+  const ws = await openWorkspace(resolve(input));
+  try {
+    const out = resolve(String(flag('-o', '--output') ?? suggestedOutput(ws)));
+    if (existsSync(out) && !flags.has('--force')) throw new Error(`Ya existe ${out}: usa --force para sobrescribirlo, o -o para otro nombre.`);
+    const n = ws.manifest.pages.length;
+    const spec = flag('--pages');
+    const pages = typeof spec === 'string' ? parsePages(spec, n) : ws.manifest.pages.map((_, i) => i);
+    const quiet = flags.has('--json');
+    const log = (m: string) => { if (!quiet) console.error(m); };
+    if (flags.has('--clear')) {
+      for (const i of pages) clearDepth(ws, i);
+      log(`Mapas quitados de ${pages.length} páginas.`);
+    } else {
+      if (flags.has('--panels')) {
+        const todo = pages.filter((i) => !ws.manifest.pages[i].panels?.length);
+        if (todo.length) { const r = await detectPanelsIn(ws, todo); log(`Viñetas: ${r.panels} en ${r.pages} páginas.`); }
+      }
+      const without = pages.filter((i) => !ws.manifest.pages[i].panels?.length).length;
+      if (without) log(`${without} página${without === 1 ? '' : 's'} sin viñetas: se calcula${without === 1 ? '' : 'n'} como una sola (usa --panels para detectarlas).`);
+      const precision = flag('--precision');
+      if (precision !== undefined && !['int8', 'fp16', 'fp32'].includes(String(precision))) throw new Error('--precision: int8, fp16 o fp32.');
+      const engine = await depthEngine({ ...(typeof precision === 'string' ? { precision: precision as 'int8' | 'fp16' | 'fp32' } : {}), onDownload: log });
+      const t0 = Date.now();
+      let k = 0;
+      const todo = pages.filter((i) => flags.has('--force') || depthState(ws, i) !== 'ok').length;
+      try {
+        const done = await computeDepth(ws, engine, { pages, force: flags.has('--force'), onPage: () => { if (!quiet) process.stderr.write(`\rProfundidad: ${++k} de ${todo} páginas`); } });
+        log(`\rProfundidad: ${done.length} página${done.length === 1 ? '' : 's'} en ${((Date.now() - t0) / 1000).toFixed(1)} s${pages.length - done.length ? ` (${pages.length - done.length} ya estaban al día)` : ''}.`);
+      } finally { await engine.close(); }
+    }
+    await saveWorkspace(ws, out);
+    if (quiet) console.log(JSON.stringify({ output: out, pages: ws.manifest.pages.map((p, i) => ({ page: i + 1, id: p.id, depth: depthState(ws, i) })) }, null, 2));
     else console.log(`Guardado: ${out}`);
   } finally {
     await ws.close();
