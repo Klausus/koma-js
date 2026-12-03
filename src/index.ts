@@ -75,3 +75,5 @@ export { buildLexicon, reviewTexts, wordsOf } from './ocr/lexicon.ts';
 export type { TextReview } from './ocr/lexicon.ts';
 export { createParallax, PARALLAX_SCALE } from './parallax.ts';
 export type { ParallaxPage, ParallaxRenderer } from './parallax.ts';
+export { chooseDepthBackend, depthBackends, depthPrecisionFor, depthWorkers, detectWebDepthDevice } from './depth-device.ts';
+export type { DepthBackend, DepthDevice, DepthMode } from './depth-device.ts';

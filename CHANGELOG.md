@@ -43,6 +43,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
   - `createParallax`: el paralaje con WebGL2, sin efecto goma (mapa ampliado con los saltos afilados y huecos rellenos con el fondo).
   - En Node, `depthEngine` con ONNX Runtime. El espacio de trabajo lee y escribe `koma.pack` (también el externo), sabe qué mapas están desactualizados y calcula los que faltan (`computeDepth`).
   - `koma depth`, y en el MCP `calcular_profundidad` y `ver_profundidad`.
+  - Dónde calcular (`depth-device`): GPU con fp16 o fp32, o CPU con int8, la elección por defecto, las GPU que fallaron y las páginas a la vez; detección con WebGPU en el navegador. En Node, `depthEngine` usa la GPU de ONNX Runtime (WebGPU, DirectML o CUDA) y pasa a la siguiente vía si falla; `koma depth --device`.
 - `saveWorkspace` escribe a un temporal y lo renombra al final: guardar sobre el CBZ abierto (`koma ocr --force` en un CBZ Koma) lo truncaba mientras se leían sus imágenes.
 - Volver a cortar la tira vertical entre viñetas (`stripCuts`, `stripGaps`, `cutCrosses`, `fitCuts`, `autoCuts`, `planRecut`): cortes actuales, huecos, ajuste de los cortes que parten una viñeta, cortes desde cero con un alto máximo, y el plan de los tramos nuevos (qué trozo de cada original va en cada uno, tramos que se conservan, viñetas y textos reubicados con desbordamiento, índice, ids e imágenes renumerados). Sin píxeles: las imágenes las compone quien lo usa.
 

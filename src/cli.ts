@@ -34,13 +34,15 @@ ocr      Lee con OCR (PP-OCRv5, en tu equipo) el texto de los bocadillos y lo es
 depth    Calcula los mapas de profundidad para el paralaje (extensión depth, spec §10.1) con Depth
          Anything V2 Small, en tu equipo, viñeta a viñeta y sin contar los textos: conviene tener
          antes las viñetas y los textos revisados. Solo las páginas sin mapa o con el mapa
-         desactualizado (las viñetas o los textos cambiaron después). El modelo se descarga la primera
-         vez (27 MB) a la caché de koma. Necesita onnxruntime-node.
+         desactualizado (las viñetas o los textos cambiaron después). En la GPU si ONNX Runtime la
+         ofrece en este sistema (WebGPU, DirectML o CUDA) y, si no o si falla, en la CPU. El modelo se
+         descarga la primera vez (27 MB para la CPU, 50 MB para la GPU) a la caché de koma. Necesita
+         onnxruntime-node.
            -o, --output <f>     CBZ de salida (por defecto, <nombre>.koma.cbz; si ya era Koma, el mismo
                                 archivo con --force)
            --pages <lista>      Solo esas páginas (1-based: 1-5,8)
            --panels             Detectar antes las viñetas en las páginas que no tienen
-           --precision <p>      int8 (por defecto, el mejor en la CPU), fp16 o fp32
+           --device <d>         auto (por defecto), gpu (fp16), gpu-f32 o cpu (int8)
            --force              Recalcular también los mapas al día, y sobrescribir el CBZ de salida
            --clear              Quitar los mapas (de --pages o de todas) en lugar de calcularlos
            --json               Resultado en JSON
@@ -102,7 +104,7 @@ import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
 const argv = process.argv.slice(2);
 const flags = new Map<string, string | true>();
 const positional: string[] = [];
-const VALUED = new Set(['--pages', '--precision', '--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue', '--preset', '--format', '--quality', '--max-height', '--max-width']);
+const VALUED = new Set(['--pages', '--device', '--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue', '--preset', '--format', '--quality', '--max-height', '--max-width']);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (VALUED.has(a)) flags.set(a, argv[++i] ?? '');
@@ -379,15 +381,17 @@ async function doDepth(input: string) {
       }
       const without = pages.filter((i) => !ws.manifest.pages[i].panels?.length).length;
       if (without) log(`${without} página${without === 1 ? '' : 's'} sin viñetas: se calcula${without === 1 ? '' : 'n'} como una sola (usa --panels para detectarlas).`);
-      const precision = flag('--precision');
-      if (precision !== undefined && !['int8', 'fp16', 'fp32'].includes(String(precision))) throw new Error('--precision: int8, fp16 o fp32.');
-      const engine = await depthEngine({ ...(typeof precision === 'string' ? { precision: precision as 'int8' | 'fp16' | 'fp32' } : {}), onDownload: log });
+      const DEVICES = { auto: 'auto', gpu: 'gpu-f16', 'gpu-f16': 'gpu-f16', 'gpu-f32': 'gpu-f32', cpu: 'cpu' } as const;
+      const d = String(flag('--device') ?? 'auto') as keyof typeof DEVICES;
+      if (!(d in DEVICES)) throw new Error('--device: auto, gpu, gpu-f32 o cpu.');
+      const engine = await depthEngine({ device: DEVICES[d], onDownload: log, onFallback: log });
+      log(`Calculando en ${{ 'gpu-f16': 'la GPU (fp16)', 'gpu-f32': 'la GPU (fp32)', cpu: 'la CPU (int8)' }[engine.backend]}.`);
       const t0 = Date.now();
       let k = 0;
       const todo = pages.filter((i) => flags.has('--force') || depthState(ws, i) !== 'ok').length;
       try {
         const done = await computeDepth(ws, engine, { pages, force: flags.has('--force'), onPage: () => { if (!quiet) process.stderr.write(`\rProfundidad: ${++k} de ${todo} páginas`); } });
-        log(`\rProfundidad: ${done.length} página${done.length === 1 ? '' : 's'} en ${((Date.now() - t0) / 1000).toFixed(1)} s${pages.length - done.length ? ` (${pages.length - done.length} ya estaban al día)` : ''}.`);
+        log(`\rProfundidad: ${done.length} página${done.length === 1 ? '' : 's'} en ${((Date.now() - t0) / 1000).toFixed(1)} s${pages.length - done.length ? ` (${pages.length - done.length} ya estaban al día)` : ''}${done.length ? `, en ${engine.backend === 'cpu' ? 'la CPU' : 'la GPU'}` : ''}.`);
       } finally { await engine.close(); }
     }
     await saveWorkspace(ws, out);

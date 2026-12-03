@@ -302,9 +302,13 @@ Calcula, en tu equipo, los mapas de profundidad del efecto de paralaje (extensi�
 
 - Solo calcula las páginas sin mapa o con el mapa desactualizado (las viñetas o los textos cambiaron después). `--force` recalcula también los que están al día y permite sobrescribir el CBZ.
 - Otras opciones: `--pages 1-5,8` para elegir páginas; `--panels` detecta antes las viñetas que falten; `--clear` quita los mapas.
-- Necesita `onnxruntime-node`. El modelo int8 (27 MB) se descarga la primera vez a la caché de koma, fijado por commit y comprobado por su huella; `--precision fp16|fp32` usa los otros (50 y 99 MB).
-- Va a 1,3 s por página en la CPU de un Mac con A18 Pro, y queda a 2–6 niveles de gris de lo que calcula el editor en la GPU.
-- Desde código, en Node: `depthEngine()` y `computeDepth(ws, engine)` (koma-js/node).
+- **Dónde se calcula:** en la GPU si ONNX Runtime la ofrece en el sistema (WebGPU en Mac; DirectML o CUDA donde los traiga), con el modelo fp16 (50 MB). Si falla, prueba con fp32 (99 MB), y si no, pasa a la CPU con el int8 (27 MB). `--device auto|gpu|gpu-f32|cpu` para elegir.
+  - Es la misma elección que en el editor (`chooseDepthBackend`, `depthBackends`, `depthWorkers`, `detectWebDepthDevice`, universales).
+  - Los modelos se descargan la primera vez a la caché de koma, fijados por commit y comprobados por su huella. Necesita `onnxruntime-node`.
+- **Velocidad**, medida en un Mac con A18 Pro: 0,5 s por página en la GPU y 0,9 s en la CPU.
+  - Core ML (el Neural Engine) a través de ONNX Runtime no compensa con este modelo: 1–6 s por página.
+  - El Neural Engine de verdad pide el modelo Core ML de Apple desde código nativo: queda para la aplicación de escritorio.
+- Desde código, en Node: `depthEngine({ device })` (dice en `backend` dónde calcula) y `computeDepth(ws, engine)` (koma-js/node).
 - Para leer, `createParallax(canvas, { image, depth, panels, texts })` pinta el paralaje de una página con WebGL2 en cualquier lector web. Recibe la imagen y el mapa ya decodificados y devuelve `draw(x, y)`, con la postura (−1…1) por la intensidad.
   - Deja quietos los bordes, las calles y los textos, y nunca mezcla viñetas.
   - Sin efecto goma: amplía el mapa afilando los saltos entre una figura y su fondo, y rellena con el fondo el hueco que deja una figura al moverse.
@@ -358,6 +362,7 @@ Nada se escribe en el disco hasta `guardar`. Necesita `@modelcontextprotocol/sdk
 | `importImages(files, opts)`, `writeCbz(manifest, files, sink)` | Importador y escritura de CBZ en streaming (universales). Con `pack`, escribe `koma.pack` sin comprimir; `buildPack` lo construye suelto. |
 | `estimateDepth(página, infer)`, `motionMask`, `encodeDepthPng`, `DEPTH_MODELS` | Profundidad por viñeta para el paralaje (spec §10.1), con el modelo que aporta quien llama, máscara de movimiento del lector y modelos Depth Anything V2 Small fijados por commit y huella (universales). `depthKey` y `depthResourceName`: huella de viñetas y textos (para saber si un mapa está al día) y nombre del mapa en `koma.pack`. |
 | `createParallax(canvas, página)` | Paralaje de una página con WebGL2, para lectores web. |
+| `detectWebDepthDevice`, `depthBackends`, `chooseDepthBackend`, `depthWorkers` | Dónde calcular la profundidad: GPU (fp16 o fp32) o CPU, y cuántas páginas a la vez en el navegador (universales; en Node, `detectNodeDepthDevice`). |
 | `depthEngine()`, `computeDepth(ws, engine)` (`koma-js/node`) | Profundidad en Node con ONNX Runtime (lo usan `koma depth` y `koma mcp`). |
 | `importAcbf(files)`, `parseXml` | Importador de ACBF y lector de XML mínimo (universales). |
 | `importDivina(files)`, `parseXywh` | Importador de Divina con Guided Navigation, y lector de fragmentos `#xywh` (universales). |

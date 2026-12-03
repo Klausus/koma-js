@@ -144,3 +144,23 @@ test('huella de viñetas y textos, nombre del mapa y comprobación de la salida 
   assert.deepEqual(DEPTH_MODELS.map((m) => m.precision), ['int8', 'fp16', 'fp32']);
   assert.equal(depthModel().precision, 'int8');
 });
+
+test('dónde se calcula: GPU fp16, fp32 o CPU, GPU que falló, páginas a la vez y detección por WebGPU', async () => {
+  const { chooseDepthBackend, depthBackends, depthPrecisionFor, depthWorkers, detectWebDepthDevice } = await import('../src/index.ts');
+  const mac = { gpu: { name: 'apple m', f16: true }, cores: 8, memory: 8 };
+  assert.deepEqual(depthBackends(mac), ['gpu-f16', 'gpu-f32', 'cpu']);
+  assert.equal(chooseDepthBackend(mac), 'gpu-f16');
+  assert.equal(chooseDepthBackend({ ...mac, gpu: { name: 'x', f16: false } }), 'gpu-f32');
+  assert.equal(chooseDepthBackend(mac, 'cpu'), 'cpu');
+  assert.equal(chooseDepthBackend(mac, 'auto', { 'apple m': 'lenta' }), 'cpu');
+  assert.equal(chooseDepthBackend({ cores: 4 }, 'gpu-f16'), 'cpu');
+  assert.deepEqual(['gpu-f16', 'gpu-f32', 'cpu'].map((b) => depthPrecisionFor(b as 'cpu')), ['fp16', 'fp32', 'int8']);
+  assert.equal(depthWorkers({ cores: 8 }), 4);
+  assert.equal(depthWorkers({ cores: 8, memory: 4 }), 2);
+  assert.equal(depthWorkers({ cores: 2 }), 1);
+  assert.equal(depthWorkers({ cores: 8 }, 6), 6);
+  const adapter = (o: object) => ({ gpu: { requestAdapter: async () => o }, hardwareConcurrency: 10 });
+  assert.deepEqual((await detectWebDepthDevice(adapter({ features: new Set(['shader-f16']), info: { vendor: 'apple', architecture: 'metal-3' } }))).gpu, { name: 'apple metal-3', f16: true });
+  assert.match((await detectWebDepthDevice(adapter({ features: new Set(), info: { isFallbackAdapter: true } }))).gpuWhy!, /emulada/);
+  assert.match((await detectWebDepthDevice({ hardwareConcurrency: 4 })).gpuWhy!, /WebGPU/);
+});

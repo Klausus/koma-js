@@ -41,6 +41,8 @@ Convenciones: las páginas se numeran desde 1. Las formas van en proporción de 
 const comics = new Map<string, Workspace>();
 const engines = new Map<string, OcrEngine>();
 let depthEngineP: Promise<DepthEngine> | undefined;
+/** Avisos del motor de profundidad (la GPU falló y se pasó a la CPU…), para la próxima respuesta. */
+const depthNotes: string[] = [];
 const DEPTH_LABEL = { none: 'sin mapa', ok: 'al día', stale: 'desactualizado' } as const;
 
 function getComic(id: string): Workspace {
@@ -427,7 +429,7 @@ export async function serveMcp() {
 
   server.registerTool('calcular_profundidad', {
     title: 'Calcular la profundidad (paralaje)',
-    description: 'Calcula en este equipo (Depth Anything V2 Small; 27 MB que se descargan la primera vez) los mapas de profundidad para el efecto de paralaje al leer (extensión depth). Viñeta a viñeta y sin contar los textos: hazlo con las viñetas y los textos ya revisados. Por defecto, solo las páginas sin mapa o con el mapa desactualizado. Unos segundos por página. Con quitar, borra los mapas.',
+    description: 'Calcula en este equipo (Depth Anything V2 Small, en la GPU si la hay y si no en la CPU; 27–50 MB que se descargan la primera vez) los mapas de profundidad para el efecto de paralaje al leer (extensión depth). Viñeta a viñeta y sin contar los textos: hazlo con las viñetas y los textos ya revisados. Por defecto, solo las páginas sin mapa o con el mapa desactualizado. Unos segundos por página. Con quitar, borra los mapas.',
     inputSchema: {
       comic, paginas: pages,
       recalcular: z.boolean().optional().describe('Recalcular también los mapas al día'),
@@ -442,7 +444,7 @@ export async function serveMcp() {
     }
     if (!depthEngineP) {
       const { depthEngine } = await import('./depth-node.ts');
-      depthEngineP = depthEngine();
+      depthEngineP = depthEngine({ onFallback: (m) => depthNotes.push(m) });
       depthEngineP.catch(() => { depthEngineP = undefined; });
     }
     const engine = await depthEngineP;
@@ -453,6 +455,8 @@ export async function serveMcp() {
       ya_al_dia: list.length - done.length,
       sin_vinetas: list.filter((i) => !ws.manifest.pages[i].panels?.length).map((i) => i + 1),
       segundos: Math.round((Date.now() - t0) / 100) / 10,
+      dispositivo: engine.backend === 'cpu' ? 'CPU (int8)' : `GPU (${engine.backend === 'gpu-f16' ? 'fp16' : 'fp32'})`,
+      ...(depthNotes.length ? { avisos: depthNotes.splice(0) } : {}),
     });
   }));
 
