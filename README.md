@@ -279,6 +279,49 @@ Mi tomo.cbz
   Elegida para es-MX, en: es
 ```
 
+### OCR
+
+```sh
+npx koma ocr "Tomo 1.cbz" --lang es        # → «Tomo 1.koma.cbz» con la transcripción
+```
+
+Lee con PP-OCRv5 (PaddlePaddle, Apache-2.0), en tu equipo, el texto de los bocadillos y lo escribe en la transcripción (el texto rotulado en las imágenes, `source.tool` anotado). Si una página no tiene regiones de texto, antes detecta los bocadillos y cartelas (`--detect` en todas; `--panels` también las viñetas). Es el mismo procesado que el del editor koma-studio: líneas, signos «¡» y «¿», palabras partidas con guion y, en español, las reglas del rotulado.
+
+- Necesita `onnxruntime-node` (dependencia opcional, se instala con koma-js).
+- El modelo del idioma (8–17 MB: alfabeto latino, chino y japonés horizontal, coreano o cirílico) se descarga la primera vez de Hugging Face, fijado por commit y comprobado por su huella, a la caché de koma (`~/Library/Caches/koma`, `~/.cache/koma`, `%LOCALAPPDATA%\koma` o `KOMA_CACHE`).
+- **En español se revisa con diccionario** (`--no-dict` para no hacerlo): el Hunspell de LibreOffice del país de la etiqueta (`es-MX` → México; 23 países) y las 50.000 palabras más usadas en subtítulos (FrequencyWords). Corrige lo claro (un acento, una letra confundida o de más, «¡» leído como «I») y avisa de las palabras que no están en el diccionario; los nombres que se repiten valen. Los diccionarios (1,4 MB) se descargan la primera vez a la misma caché.
+- Desde código: `ocrEngine(lang)`, `loadLexicon(lang)` y `readRegion` (koma-js/node), o el procesado universal (`readRegion`, `cleanSpanish`, `correctSpanish`…) con tu propio motor.
+
+### Servidor MCP (para una IA)
+
+`koma mcp` es un servidor [MCP](https://modelcontextprotocol.io) por la entrada y salida estándar: una IA con visión prepara el cómic con herramientas de koma-js, revisando a ojo lo que se detecta automáticamente.
+
+| Herramienta | Qué hace |
+|---|---|
+| `abrir_comic`, `resumen`, `cerrar` | Abrir un CBZ, una carpeta, un CBR, un PDF, un EPUB…; su estado (páginas sin viñetas o sin textos, traducciones y cuánto llevan) |
+| `ver_pagina` | La página o una zona con las viñetas (rojo) y los textos (azul) dibujados y numerados en orden de lectura, y la lista de sus ids, formas y textos |
+| `detectar_vinetas`, `fijar_vinetas` | Detectarlas (en una tira vertical, la tira entera) y corregirlas en una página |
+| `detectar_textos`, `fijar_textos` | Detectar bocadillos y cartelas, y corregirlos (añadir los que faltan, quitar los que sobran, ajustar formas y tipos) |
+| `leer_ocr`, `ver_textos`, `escribir_textos` | OCR con la seguridad de cada texto (en español, revisado con diccionario); revisar y escribir la transcripción o una traducción |
+| `revisar_textos` | Revisión con diccionario (español) de la transcripción o de una traducción: correcciones claras y palabras desconocidas; con `aplicar`, las escribe |
+| `anadir_traduccion` | Una traducción nueva (la traduce la propia IA) |
+| `editar_ficha`, `editar_indice` | Metadatos e índice de capítulos |
+| `validar`, `guardar` | Validador de referencia y CBZ Koma (no sobrescribe sin pedirlo) |
+
+Incluye unas instrucciones con el flujo de trabajo y un prompt, `preparar_comic`. Para usarlo con Claude Code:
+
+```sh
+claude mcp add koma -- node /ruta/a/koma-js/dist/cli.js mcp
+```
+
+o en Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "koma": { "command": "node", "args": ["/ruta/a/koma-js/dist/cli.js", "mcp"] } } }
+```
+
+Nada se escribe en el disco hasta `guardar`. Necesita `@modelcontextprotocol/sdk` y `zod` (dependencias opcionales, se instalan con koma-js); `validar` usa el validador de referencia (`koma-validate`).
+
 ## API principal
 
 | | |
@@ -308,6 +351,10 @@ Mi tomo.cbz
 | `stripCuts`, `stripGaps`, `cutCrosses`, `fitCuts`, `autoCuts`, `planRecut` | Volver a cortar la tira entre viñetas: cortes, huecos y el plan de los tramos nuevos (universales, sin píxeles). |
 | `encodePng(pixels, gray?)` | PNG de 8 bits RGB o gris, con el mejor filtro por fila (universal). |
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
+| `readRegion`, `cleanSpanish`, `correctSpanish`, `OCR_MODELS` | OCR: procesado de una región, reglas del español, corrección con diccionario y modelos PP-OCRv5 (universales; el motor lo aporta quien llama). |
+| `DICTIONARIES`, `buildLexicon`, `reviewTexts` | Diccionarios del español (catálogo fijado por commit y huella), léxico (nspell) y revisión de unos textos (universales; en Node, `loadLexicon` los descarga). |
+| `ocrEngine(lang)`, `openWorkspace`, `saveWorkspace` (`koma-js/node`) | OCR en Node con ONNX Runtime, y un cómic abierto para editarlo y guardarlo (lo usan `koma ocr` y `koma mcp`). |
+| `renderOverlay(pixels, page)` | La página con las viñetas y los textos dibujados y numerados (universal). |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |
 | `SPEC_VERSION`, `SPEC_COMMIT` | Versión de la especificación implementada y commit exacto de `koma`. |
 
@@ -342,4 +389,4 @@ Requiere Node.js 22.18 o posterior, que ejecuta TypeScript sin compilar.
 
 ## Licencia
 
-MIT o Apache-2.0, a tu elección: [`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE). Los datos normativos incluidos derivan en parte de Unicode CLDR (Unicode License v3); ver [`LICENSE.md` de koma](https://github.com/Klausus/koma/blob/main/LICENSE.md).
+MIT o Apache-2.0, a tu elección: [`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE). El OCR usa ONNX Runtime (MIT) y descarga los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0); la revisión con diccionario, nspell (MIT), y descarga los diccionarios de LibreOffice (RLA-ES: MPL 1.1, LGPL 3 o GPL 3) y la lista de FrequencyWords (CC BY-SA 4.0); el servidor MCP, el SDK oficial de MCP (MIT) y zod (MIT). Los datos normativos incluidos derivan en parte de Unicode CLDR (Unicode License v3); ver [`LICENSE.md` de koma](https://github.com/Klausus/koma/blob/main/LICENSE.md).

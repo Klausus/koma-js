@@ -11,6 +11,28 @@ import type { Unit } from './types.ts';
 const HELP = `Uso:
   koma info <archivo.cbz> [--lang <idiomas>] [--json]
   koma import <carpeta|archivo.cbz|archivo.cbr|archivo.pdf|libro.epub|libro.acbf|libro.divina|volumen.mokuro> [opciones]
+  koma ocr <archivo.cbz|carpeta|…> --lang <idioma> [opciones]
+  koma mcp
+
+ocr      Lee con OCR (PP-OCRv5, en tu equipo) el texto de los bocadillos y lo escribe en la
+         transcripción (el texto rotulado en las imágenes). Si el cómic no tiene regiones de texto,
+         antes detecta los bocadillos y cartelas. El modelo del idioma se descarga la primera vez
+         (8–17 MB) a la caché de koma. Necesita onnxruntime-node.
+           --lang <idioma>      Idioma del texto de las imágenes (BCP 47: es, en, ja, ko, zh, ru…).
+                                Si el cómic ya tiene transcripción, el suyo
+           -o, --output <f>     CBZ de salida (por defecto, <nombre>.koma.cbz; si ya era Koma, el mismo
+                                archivo con --force)
+           --detect             Detectar bocadillos también en las páginas que ya tienen regiones
+           --panels             Detectar antes las viñetas en las páginas que no tienen
+           --force              Releer las regiones que ya tienen texto, y sobrescribir el CBZ de salida
+           --no-dict            En español, no revisar con diccionario (por defecto se revisa con el
+                                del país de la etiqueta y las palabras más usadas; unos 1,4 MB que se
+                                descargan la primera vez): corrige lo claro y avisa de lo desconocido
+           --json               Lo leído, en JSON
+
+mcp      Servidor MCP (por la entrada y salida estándar) para que una IA (Claude Desktop, Claude
+         Code…) prepare cómics: ver páginas con las viñetas y los bocadillos marcados, detectarlos y
+         corregirlos, OCR, textos, traducciones, índice, validar y guardar.
 
 info     Muestra qué contiene un CBZ (con o sin datos Koma): tipo, dirección de lectura,
          páginas, viñetas, regiones de texto y traducciones, y cuál se elegiría.
@@ -73,13 +95,18 @@ for (let i = 0; i < argv.length; i++) {
 }
 const flag = (...names: string[]) => names.map((n) => flags.get(n)).find((v) => v !== undefined);
 const [cmd, target] = positional;
-if (!target || flags.has('-h') || flags.has('--help') || (cmd !== 'info' && cmd !== 'import')) {
+if (cmd === 'mcp' && !flags.has('-h') && !flags.has('--help')) {
+  const { serveMcp } = await import('./mcp.ts');
+  await serveMcp();
+} else if (!target || flags.has('-h') || flags.has('--help') || !['info', 'import', 'ocr'].includes(cmd)) {
   console.log(HELP);
   process.exit(cmd && target ? 2 : flags.has('-h') || flags.has('--help') ? 0 : 2);
 }
 
 try {
-  if (cmd === 'info') await info(target);
+  if (cmd === 'mcp') { /* el servidor sigue hasta que se cierra la entrada */ }
+  else if (cmd === 'info') await info(target);
+  else if (cmd === 'ocr') await doOcr(target);
   else await doImport(target);
 } catch (e) {
   console.error(`Error: ${(e as Error).message}`);
@@ -250,5 +277,51 @@ async function doImport(input: string) {
     }
   } finally {
     await result.close();
+  }
+}
+
+// --- koma ocr ---
+async function doOcr(input: string) {
+  const { loadLexicon, ocrEngine } = await import('./ocr-node.ts');
+  const { detectPanelsIn, detectTextsIn, ocrTexts, openWorkspace, saveWorkspace, suggestedOutput } = await import('./workspace.ts');
+  const ws = await openWorkspace(resolve(input));
+  try {
+    const out = resolve(String(flag('-o', '--output') ?? suggestedOutput(ws)));
+    if (existsSync(out) && !flags.has('--force')) throw new Error(`Ya existe ${out}: usa --force para sobrescribirlo, o -o para otro nombre.`);
+    const current = ws.manifest.translations?.find((r) => r.lettering === 'image')?.lang;
+    const langArg = flag('--lang');
+    const lang = typeof langArg === 'string' && langArg ? langArg : current;
+    if (!lang) throw new Error('Indica el idioma del texto de las imágenes con --lang (es, en, ja, ko, zh…).');
+    const pages = ws.manifest.pages;
+    const quiet = flags.has('--json');
+    const log = (m: string) => { if (!quiet) console.error(m); };
+    if (flags.has('--panels')) {
+      const todo = pages.map((p, i) => (p.panels?.length ? -1 : i)).filter((i) => i >= 0);
+      if (todo.length) { const r = await detectPanelsIn(ws, todo); log(`Viñetas: ${r.panels} en ${r.pages} páginas.`); }
+    }
+    const noTexts = pages.map((p, i) => (p.texts?.length ? -1 : i)).filter((i) => i >= 0);
+    const detectOn = flags.has('--detect') ? pages.map((_, i) => i) : noTexts;
+    if (detectOn.length) {
+      const r = await detectTextsIn(ws, detectOn, (i) => { if (!quiet) process.stderr.write(`\rBocadillos: página ${i + 1} de ${pages.length}`); });
+      log(`\rBocadillos: ${r.added} nuevos en ${r.pages} páginas.          `);
+    }
+    const engine = await ocrEngine(lang, { onDownload: log });
+    const lexicon = flags.has('--no-dict') ? undefined : await loadLexicon(lang, { onDownload: log });
+    const t0 = Date.now();
+    const results = await ocrTexts(ws, engine, { force: flags.has('--force'), ...(lexicon ? { lexicon } : {}), onPage: (i, n) => { if (!quiet) process.stderr.write(`\rOCR: página ${i + 1} de ${pages.length} (${n} textos)`); } });
+    await engine.close();
+    const read = results.filter((r) => r.text);
+    log(`\rOCR: ${read.length} de ${results.length} regiones leídas en ${((Date.now() - t0) / 1000).toFixed(1)} s${results.length - read.length ? ` (${results.length - read.length} sin texto: dibujo marcado como bocadillo, o ilegible)` : ''}.`);
+    const doubtful = read.filter((r) => r.confidence < 0.8).length;
+    if (doubtful) log(`  ${doubtful} con poca seguridad: conviene revisarlas.`);
+    const fixed = read.filter((r) => r.fixes?.length);
+    if (fixed.length) log(`  Diccionario: ${fixed.length} corregido${fixed.length === 1 ? '' : 's'} (${fixed.flatMap((r) => r.fixes!).slice(0, 6).map((f) => `${f.from} → ${f.to}`).join(', ')}${fixed.flatMap((r) => r.fixes!).length > 6 ? '…' : ''}).`);
+    const unknown = [...new Set(read.flatMap((r) => r.unknown ?? []))];
+    if (unknown.length) log(`  Palabras que no están en el diccionario (míralas): ${unknown.slice(0, 12).join(', ')}${unknown.length > 12 ? '…' : ''}.`);
+    await saveWorkspace(ws, out);
+    if (quiet) console.log(JSON.stringify({ output: out, lang, results }, null, 2));
+    else console.log(`Guardado: ${out}`);
+  } finally {
+    await ws.close();
   }
 }

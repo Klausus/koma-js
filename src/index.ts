@@ -56,3 +56,18 @@ export { DEFAULT_DEPTH, DEFAULT_MOTION, depthInputSize, depthMapSize, depthRegio
 export type { DepthInfer, DepthOptions, DepthTensor, MotionOptions, PageDepthInput } from './depth.ts';
 export { autoCuts, cutCrosses, fitCuts, inGap, planRecut, snapCut, stripBlocked, stripCuts, stripGaps, stripSpans } from './recut.ts';
 export type { CutOptions, RecutOptions, RecutPiece, RecutPlan, RecutTramo, Span, StripCut } from './recut.ts';
+// OCR (PP-OCRv5): partes universales. El motor para Node está en koma-js/node (ocrEngine).
+export { OCR_MODELS, ocrModelFor, parseCharDict } from './ocr/models.ts';
+export type { OcrModel } from './ocr/models.ts';
+export { bubbleInterior, cropOf as cropRegion, lineTensor, normalizeCase, prepareRegion, readRegion } from './ocr/region.ts';
+export type { LineReader, ReadResult, Rgba as OcrImage } from './ocr/region.ts';
+export { ctcDecode, joinLines, keepLine, letterHeight, lineParts, otsu, textLines } from './ocr/lines.ts';
+export type { Gray as OcrGray, LineBox, LineParts } from './ocr/lines.ts';
+export { cleanSpanish, isSpanish, oneAccent, stripAccents } from './ocr/spanish.ts';
+export { fixInvertedMarks, usesInvertedMarks } from './ocr/orthography.ts';
+export { correctSpanish, repeatedWords } from './ocr/correct.ts';
+export type { Correction, Lexicon } from './ocr/correct.ts';
+export { countryDictionary, DICT_COUNTRIES_ES, DICT_FREQ_ES, DICTIONARIES, dictionariesFor } from './ocr/dictionaries.ts';
+export type { DictFile, Dictionary } from './ocr/dictionaries.ts';
+export { buildLexicon, reviewTexts, wordsOf } from './ocr/lexicon.ts';
+export type { TextReview } from './ocr/lexicon.ts';

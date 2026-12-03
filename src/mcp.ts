@@ -1,0 +1,443 @@
+// Servidor MCP de koma (`koma mcp`, por la entrada y salida estándar): herramientas para que una IA
+// (Claude Desktop, Claude Code…) prepare cómics con koma-js: abrir, ver las páginas con las viñetas y
+// los bocadillos marcados, detectarlos y corregirlos, leer el texto con OCR, revisarlo, traducir,
+// completar la ficha y el índice, validar y guardar. Lo pesado (detectar, OCR) lo hace koma-js; la IA
+// revisa a ojo y corrige. Las páginas se numeran desde 1 y las coordenadas van en proporción de la
+// página (0–1), como en la especificación Koma.
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import jpeg from 'jpeg-js';
+import { canonicalLang } from './lang.ts';
+import { renderOverlay } from './overlay.ts';
+import { orderPanels } from './panels.ts';
+import type { ContentsEntry, Manifest, Shape, TextRegion } from './types.ts';
+import {
+  addTranslation, allTexts, reviewTranslation, detectPanelsIn, detectTextsIn, linkTexts, newId, ocrTexts, openWorkspace, orderTexts,
+  pagePixels, roundShape, saveWorkspace, suggestedOutput, transcription, type Workspace,
+} from './workspace.ts';
+import type { OcrEngine } from './ocr-node.ts';
+
+const INSTRUCTIONS = `Herramientas para preparar cómics, mangas y webtoons en formato Koma (CBZ con viñetas, regiones de texto y traducciones).
+
+Flujo habitual:
+1. abrir_comic con la ruta del archivo (CBZ, carpeta de imágenes, CBR, PDF, EPUB…).
+2. detectar_vinetas en todo el cómic; después, ver_pagina con marcas «vinetas» y corregir con fijar_vinetas lo que no cuadre (viñetas partidas, unidas, que faltan, orden de lectura).
+3. detectar_textos; ver_pagina con marcas «textos» y corregir con fijar_textos (bocadillos que faltan, que sobran —dibujo marcado como bocadillo— o mal ajustados; cartelas y onomatopeyas también son textos).
+4. leer_ocr (indica el idioma de las imágenes si el cómic no tiene transcripción; en español revisa con diccionario lo leído); revisar con ver_textos —y revisar_textos para lo corregido a mano— y corregir con escribir_textos en la transcripción.
+5. Traducir: anadir_traduccion con el idioma de destino y escribir_textos con la traducción de cada texto. Traduce como un traductor de cómic: tono de cada personaje, nombres coherentes, frases repartidas entre bocadillos, onomatopeyas adaptadas.
+6. editar_ficha y editar_indice si hace falta; validar; guardar.
+
+Convenciones: las páginas se numeran desde 1. Las formas van en proporción de la página (0–1): {"type":"rect","x","y","w","h"}, {"type":"ellipse","cx","cy","rx","ry"} o {"type":"polygon","points":[[x,y],…]}. En ver_pagina, las viñetas salen en rojo y los textos en azul, numerados en orden de lectura; la respuesta trae también sus ids y formas. Revisa siempre a ojo lo detectado: es automático y se equivoca. Para ver un detalle, usa la zona de ver_pagina. Nada se guarda en el disco hasta llamar a guardar.`;
+
+const comics = new Map<string, Workspace>();
+const engines = new Map<string, OcrEngine>();
+
+function getComic(id: string): Workspace {
+  const ws = comics.get(id);
+  if (!ws) throw new Error(`No hay ningún cómic abierto con el id «${id}». Ábrelo con abrir_comic.`);
+  return ws;
+}
+function pageIndex(ws: Workspace, n: number) {
+  if (!Number.isInteger(n) || n < 1 || n > ws.manifest.pages.length) throw new Error(`La página ${n} no existe: el cómic tiene ${ws.manifest.pages.length} (se numeran desde 1).`);
+  return n - 1;
+}
+const pagesArg = (ws: Workspace, list?: number[]) => (list?.length ? list.map((n) => pageIndex(ws, n)) : ws.manifest.pages.map((_, i) => i));
+
+const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data) }] });
+const fail = (e: unknown) => ({ content: [{ type: 'text' as const, text: `Error: ${(e as Error).message}` }], isError: true });
+/** Envuelve una herramienta: los errores se devuelven como texto a la IA (no rompen la conexión). */
+function tool<A>(fn: (args: A) => Promise<{ content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]; isError?: boolean }>) {
+  return async (args: A) => { try { return await fn(args); } catch (e) { return fail(e); } };
+}
+
+function summary(ws: Workspace, id: string) {
+  const m = ws.manifest;
+  const total = m.pages.reduce((n, p) => n + (p.texts?.length ?? 0), 0);
+  return {
+    comic: id,
+    nombre: basename(ws.path),
+    era_koma: ws.isKoma,
+    paginas: m.pages.length,
+    sentido: m.metadata?.readingDirection ?? 'ltr',
+    disposicion: m.metadata?.layout ?? 'paged',
+    vinetas: m.pages.reduce((n, p) => n + (p.panels?.length ?? 0), 0),
+    textos: total,
+    paginas_sin_vinetas: m.pages.flatMap((p, i) => (p.panels?.length ? [] : [i + 1])),
+    paginas_sin_textos: m.pages.flatMap((p, i) => (p.texts?.length ? [] : [i + 1])),
+    traducciones: (m.translations ?? []).map((r) => ({ id: r.id, idioma: r.lang, tipo: r.lettering === 'image' ? 'transcripción (texto de las imágenes)' : 'traducción', ...(r.label ? { nombre: r.label } : {}), escritos: `${Object.keys(ws.translations[r.id]?.texts ?? {}).length} de ${total}` })),
+    ficha: m.metadata ?? {},
+    indice: m.contents ?? [],
+    avisos: ws.warnings,
+  };
+}
+
+function pageInfo(ws: Workspace, i: number, tr?: string) {
+  const pg = ws.manifest.pages[i];
+  const panels = pg.panels ?? [];
+  const orig = ws.manifest.translations?.find((r) => r.lettering === 'image');
+  return {
+    pagina: i + 1, id: pg.id, ancho: pg.width, alto: pg.height,
+    vinetas: panels.map((v, k) => ({ n: k + 1, id: v.id, forma: v.shape })),
+    textos: (pg.texts ?? []).map((t, k) => ({
+      n: k + 1, id: t.id, tipo: t.kind, forma: t.shape,
+      ...(t.panel ? { vineta: panels.findIndex((v) => v.id === t.panel) + 1 } : {}),
+      ...(orig && ws.translations[orig.id]?.texts[t.id] ? { original: ws.translations[orig.id].texts[t.id] } : {}),
+      ...(tr && tr !== orig?.id && ws.translations[tr]?.texts[t.id] ? { traduccion: ws.translations[tr].texts[t.id] } : {}),
+    })),
+  };
+}
+
+/** Id de traducción a partir de un id o un idioma. */
+function translationId(ws: Workspace, key: string) {
+  const refs = ws.manifest.translations ?? [];
+  const ref = refs.find((r) => r.id === key) ?? refs.find((r) => r.lang === canonicalLang(key));
+  if (!ref) throw new Error(`No hay ninguna traducción «${key}». Hay: ${refs.map((r) => `${r.id} (${r.lang})`).join(', ') || 'ninguna'}. Añádela con anadir_traduccion.`);
+  return ref.id;
+}
+
+/** Quita de las traducciones los textos de regiones que ya no existen (S3). */
+function dropTexts(ws: Workspace, ids: string[]) {
+  for (const f of Object.values(ws.translations)) for (const id of ids) delete f.texts[id];
+}
+
+export async function serveMcp() {
+  let sdk: { McpServer: typeof import('@modelcontextprotocol/sdk/server/mcp.js').McpServer; StdioServerTransport: typeof import('@modelcontextprotocol/sdk/server/stdio.js').StdioServerTransport; z: typeof import('zod').z };
+  try {
+    const [{ McpServer }, { StdioServerTransport }, { z }] = await Promise.all([import('@modelcontextprotocol/sdk/server/mcp.js'), import('@modelcontextprotocol/sdk/server/stdio.js'), import('zod')]);
+    sdk = { McpServer, StdioServerTransport, z };
+  } catch {
+    console.error('Para el servidor MCP hacen falta @modelcontextprotocol/sdk y zod (npm install @modelcontextprotocol/sdk zod).');
+    process.exit(1);
+  }
+  const { McpServer, StdioServerTransport, z } = sdk;
+  const server = new McpServer({ name: 'koma', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+
+  const Shape = z.union([
+    z.object({ type: z.literal('rect'), x: z.number(), y: z.number(), w: z.number(), h: z.number() }),
+    z.object({ type: z.literal('ellipse'), cx: z.number(), cy: z.number(), rx: z.number(), ry: z.number() }),
+    z.object({ type: z.literal('polygon'), points: z.array(z.tuple([z.number(), z.number()])).min(3) }),
+  ]).describe('Forma en proporción de la página (0–1)');
+  const comic = z.string().describe('Id del cómic abierto (lo da abrir_comic)');
+  const pages = z.array(z.number().int()).optional().describe('Páginas (desde 1); si se omite, todas');
+
+  server.registerTool('abrir_comic', {
+    title: 'Abrir un cómic',
+    description: 'Abre un cómic para trabajar con él: un CBZ (Koma o no), una carpeta de imágenes, un CBR, un PDF, un EPUB, un ACBF… Devuelve su id y un resumen.',
+    inputSchema: {
+      ruta: z.string().describe('Ruta del archivo o carpeta'),
+      sentido: z.enum(['ltr', 'rtl']).optional().describe('Sentido de lectura si no lo dice el archivo (rtl para manga)'),
+      idioma: z.string().optional().describe('Idioma del texto de las imágenes (BCP 47), si se sabe'),
+    },
+  }, tool(async ({ ruta, sentido, idioma }: { ruta: string; sentido?: 'ltr' | 'rtl'; idioma?: string }) => {
+    const path = resolve(ruta);
+    if (!existsSync(path)) throw new Error(`No existe ${path}.`);
+    const ws = await openWorkspace(path, { ...(sentido ? { rtl: sentido === 'rtl' } : {}), ...(idioma ? { lang: idioma } : {}) });
+    const base = basename(path).replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30) || 'comic';
+    let id = base, n = 2;
+    while (comics.has(id)) id = `${base}-${n++}`;
+    comics.set(id, ws);
+    if (idioma && !ws.manifest.translations?.some((r) => r.lettering === 'image')) transcription(ws, idioma);
+    return ok(summary(ws, id));
+  }));
+
+  server.registerTool('resumen', {
+    title: 'Resumen del cómic',
+    description: 'Estado del cómic: páginas, viñetas, textos, páginas sin viñetas o sin textos, traducciones y cuánto llevan, ficha e índice.',
+    inputSchema: { comic },
+    annotations: { readOnlyHint: true },
+  }, tool(async ({ comic: c }: { comic: string }) => ok(summary(getComic(c), c))));
+
+  server.registerTool('ver_pagina', {
+    title: 'Ver una página',
+    description: 'Imagen de una página (o de una zona) con las viñetas (rojo) y los textos (azul) dibujados y numerados en orden de lectura, y la lista de sus ids, formas y textos. Úsala para revisar lo detectado.',
+    inputSchema: {
+      comic, pagina: z.number().int().describe('Página (desde 1)'),
+      marcas: z.enum(['todo', 'vinetas', 'textos', 'nada']).optional().describe('Qué dibujar encima (por defecto, todo)'),
+      zona: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional().describe('Zona de la página (0–1) para ver un detalle'),
+      tamano: z.number().int().min(300).max(2400).optional().describe('Lado mayor de la imagen en píxeles (por defecto 1400)'),
+      traduccion: z.string().optional().describe('Id o idioma de la traducción cuyos textos se incluyen en la lista'),
+    },
+    annotations: { readOnlyHint: true },
+  }, tool(async ({ comic: c, pagina, marcas, zona, tamano, traduccion }: { comic: string; pagina: number; marcas?: string; zona?: { x: number; y: number; w: number; h: number }; tamano?: number; traduccion?: string }) => {
+    const ws = getComic(c);
+    const i = pageIndex(ws, pagina);
+    const show = ({ todo: 'both', vinetas: 'panels', textos: 'texts', nada: 'none' } as const)[(marcas ?? 'todo') as 'todo'];
+    const img = renderOverlay(await pagePixels(ws, i), ws.manifest.pages[i], { show, ...(zona ? { zone: zona } : {}), maxSize: tamano ?? 1400 });
+    const bytes = jpeg.encode({ data: img.data, width: img.width, height: img.height }, 82).data;
+    return { content: [{ type: 'image' as const, data: Buffer.from(bytes).toString('base64'), mimeType: 'image/jpeg' }, ok(pageInfo(ws, i, traduccion ? translationId(ws, traduccion) : undefined)).content[0]] };
+  }));
+
+  server.registerTool('detectar_vinetas', {
+    title: 'Detectar las viñetas',
+    description: 'Detecta automáticamente las viñetas de las páginas indicadas (sustituye las que hubiera) en orden de lectura. En una tira vertical (webtoon) se analiza la tira entera. Revisa después el resultado con ver_pagina.',
+    inputSchema: { comic, paginas: pages },
+  }, tool(async ({ comic: c, paginas }: { comic: string; paginas?: number[] }) => {
+    const ws = getComic(c);
+    const r = await detectPanelsIn(ws, pagesArg(ws, paginas));
+    return ok({ paginas: r.pages, vinetas: r.panels, avisos: r.warnings, por_pagina: ws.manifest.pages.map((p, i) => ({ pagina: i + 1, vinetas: p.panels?.length ?? 0 })) });
+  }));
+
+  server.registerTool('fijar_vinetas', {
+    title: 'Corregir las viñetas de una página',
+    description: 'Sustituye las viñetas de una página por la lista dada, en orden de lectura. Para conservar una viñeta, incluye su id; las nuevas reciben un id. Los textos se vuelven a unir a la viñeta que contiene su centro.',
+    inputSchema: {
+      comic, pagina: z.number().int(),
+      vinetas: z.array(z.object({ id: z.string().optional(), forma: Shape })),
+      ordenar: z.boolean().optional().describe('Ordenarlas automáticamente según el sentido de lectura en vez de usar el orden dado'),
+    },
+  }, tool(async ({ comic: c, pagina, vinetas, ordenar }: { comic: string; pagina: number; vinetas: { id?: string; forma: Shape }[]; ordenar?: boolean }) => {
+    const ws = getComic(c);
+    const i = pageIndex(ws, pagina);
+    const pg = ws.manifest.pages[i];
+    // Los ids de las viñetas quitadas no se reutilizan.
+    const keep = new Set((pg.panels ?? []).map((v) => v.id));
+    pg.panels = [];
+    for (const v of vinetas) pg.panels.push({ id: v.id && keep.has(v.id) ? v.id : newId(ws, i, 'v', keep), shape: roundShape(v.forma) });
+    if (ordenar) {
+      const shapes = pg.panels.map((v) => v.shape);
+      const sorted = orderPanels(shapes, ws.manifest.metadata?.readingDirection === 'rtl' ? 'rtl' : 'ltr');
+      pg.panels = sorted.map((s) => pg.panels![shapes.indexOf(s)]);
+    }
+    if (!pg.panels.length) delete pg.panels;
+    linkTexts(ws, i);
+    orderTexts(ws, i);
+    return ok(pageInfo(ws, i));
+  }));
+
+  server.registerTool('detectar_textos', {
+    title: 'Detectar bocadillos y cartelas',
+    description: 'Detecta bocadillos y cartelas en las páginas indicadas y añade los que no se solapan con un texto ya marcado. Puede marcar dibujo como bocadillo o dejarse alguno: revísalo con ver_pagina.',
+    inputSchema: { comic, paginas: pages },
+  }, tool(async ({ comic: c, paginas }: { comic: string; paginas?: number[] }) => {
+    const ws = getComic(c);
+    const r = await detectTextsIn(ws, pagesArg(ws, paginas));
+    return ok({ paginas: r.pages, nuevos: r.added, por_pagina: ws.manifest.pages.map((p, i) => ({ pagina: i + 1, textos: p.texts?.length ?? 0 })) });
+  }));
+
+  server.registerTool('fijar_textos', {
+    title: 'Corregir los textos de una página',
+    description: 'Sustituye las regiones de texto de una página por la lista dada. Para conservar una (y lo que dice en cada traducción), incluye su id; las nuevas reciben un id. Las que no estén se borran con sus textos. Tipos: speech (diálogo), thought (pensamiento), shout (grito), whisper (susurro), caption (cartela), narration, sfx (onomatopeya), sign (cartel), other.',
+    inputSchema: {
+      comic, pagina: z.number().int(),
+      textos: z.array(z.object({ id: z.string().optional(), tipo: z.string().optional(), forma: Shape })),
+      ordenar: z.boolean().optional().describe('Ordenarlos por viñeta y sentido de lectura (por defecto, sí)'),
+    },
+  }, tool(async ({ comic: c, pagina, textos, ordenar }: { comic: string; pagina: number; textos: { id?: string; tipo?: string; forma: Shape }[]; ordenar?: boolean }) => {
+    const ws = getComic(c);
+    const i = pageIndex(ws, pagina);
+    const pg = ws.manifest.pages[i];
+    const old = new Map((pg.texts ?? []).map((t) => [t.id, t]));
+    const reserved = new Set(old.keys());
+    const next: TextRegion[] = [];
+    for (const t of textos) {
+      const prev = t.id ? old.get(t.id) : undefined;
+      // Los ids de los textos quitados no se reutilizan (sus traducciones se borran).
+      next.push({ ...(prev ?? {}), id: prev ? prev.id : newId(ws, i, 't', reserved), kind: t.tipo ?? prev?.kind ?? 'speech', shape: roundShape(t.forma) });
+      if (prev) old.delete(prev.id);
+      pg.texts = next; // para que newId vea los ya asignados
+    }
+    pg.texts = next;
+    dropTexts(ws, [...old.keys()]);
+    if (!pg.texts.length) delete pg.texts;
+    linkTexts(ws, i);
+    if (ordenar !== false) orderTexts(ws, i);
+    return ok({ ...pageInfo(ws, i), borrados: [...old.keys()] });
+  }));
+
+  server.registerTool('leer_ocr', {
+    title: 'Leer el texto con OCR',
+    description: 'Lee con OCR (PP-OCRv5, en este equipo) el texto de las regiones y lo escribe en la transcripción (el texto de las imágenes). Por defecto, solo las que aún no tienen texto. Devuelve lo leído con su seguridad (0–1): revisa sobre todo las de poca seguridad, y corrige con escribir_textos.',
+    inputSchema: {
+      comic, idioma: z.string().optional().describe('Idioma del texto de las imágenes (BCP 47); si el cómic ya tiene transcripción, el suyo'),
+      paginas: pages, regiones: z.array(z.string()).optional().describe('Ids de regiones concretas'),
+      releer: z.boolean().optional().describe('Volver a leer también las que ya tienen texto'),
+      diccionario: z.boolean().optional().describe('En español, revisar lo leído con diccionario (por defecto, sí): corrige lo claro y señala las palabras desconocidas'),
+    },
+  }, tool(async ({ comic: c, idioma, paginas, regiones, releer, diccionario }: { comic: string; idioma?: string; paginas?: number[]; regiones?: string[]; releer?: boolean; diccionario?: boolean }) => {
+    const ws = getComic(c);
+    const lang = ws.manifest.translations?.find((r) => r.lettering === 'image')?.lang ?? idioma;
+    if (!lang) throw new Error('Indica el idioma del texto de las imágenes (idioma).');
+    let engine = engines.get(lang);
+    if (!engine) {
+      const { ocrEngine } = await import('./ocr-node.ts');
+      engine = await ocrEngine(lang);
+      engines.set(lang, engine);
+    }
+    const { loadLexicon } = await import('./ocr-node.ts');
+    const lexicon = diccionario === false ? undefined : await loadLexicon(lang);
+    const res = await ocrTexts(ws, engine, { pages: paginas?.length ? pagesArg(ws, paginas) : undefined, regions: regiones, force: releer, ...(lexicon ? { lexicon } : {}) });
+    return ok({
+      leidos: res.filter((r) => r.text).length, sin_texto: res.filter((r) => !r.text).map((r) => r.id),
+      ...(lexicon ? { diccionario: { corregidos: res.filter((r) => r.fixes?.length).length, con_palabras_desconocidas: res.filter((r) => r.unknown?.length).length } } : {}),
+      textos: res.map((r) => ({ pagina: r.page + 1, id: r.id, texto: r.text, seguridad: r.confidence, ...(r.fixes ? { corregido: r.fixes.map((f) => `${f.from} → ${f.to}`) } : {}), ...(r.unknown ? { desconocidas: r.unknown } : {}) })),
+    });
+  }));
+
+  server.registerTool('revisar_textos', {
+    title: 'Revisar con diccionario',
+    description: 'Revisa con diccionario los textos en español de una traducción (por defecto, la transcripción): correcciones claras de lectura (acentos, letras confundidas o sobrantes, «¡» leído como «I») y palabras que no están en el diccionario. Con aplicar, escribe las correcciones. Las palabras desconocidas pueden ser nombres o coloquialismos: decide tú mirando la página.',
+    inputSchema: {
+      comic, traduccion: z.string().optional().describe('Id o idioma de la traducción (por defecto, la transcripción)'), paginas: pages,
+      aplicar: z.boolean().optional().describe('Escribir las correcciones claras (por defecto, solo se señalan)'),
+    },
+  }, tool(async ({ comic: c, traduccion, paginas, aplicar }: { comic: string; traduccion?: string; paginas?: number[]; aplicar?: boolean }) => {
+    const ws = getComic(c);
+    const id = traduccion ? translationId(ws, traduccion) : ws.manifest.translations?.find((r) => r.lettering === 'image')?.id;
+    if (!id) throw new Error('El cómic no tiene transcripción: indica la traducción.');
+    const lang = ws.manifest.translations!.find((r) => r.id === id)!.lang;
+    const { loadLexicon } = await import('./ocr-node.ts');
+    const lexicon = await loadLexicon(lang);
+    if (!lexicon) throw new Error(`De momento solo hay diccionario para español (esta traducción es ${lang}).`);
+    const res = reviewTranslation(ws, id, lexicon, { pages: paginas?.length ? pagesArg(ws, paginas) : undefined, apply: aplicar });
+    return ok({ traduccion: id, aplicado: !!aplicar, revisados: res.length, textos: res.map((r) => ({ pagina: r.page + 1, id: r.id, texto: r.text, ...(r.fixed ? { corregido: r.fixed, cambios: r.fixes.map((f) => `${f.from} → ${f.to}`) } : {}), ...(r.unknown.length ? { desconocidas: r.unknown } : {}) })) });
+  }));
+
+  server.registerTool('ver_textos', {
+    title: 'Ver los textos',
+    description: 'Lista los textos de las páginas indicadas en orden de lectura: id, tipo, viñeta, el original (transcripción) y, si se pide, la traducción.',
+    inputSchema: { comic, traduccion: z.string().optional().describe('Id o idioma de la traducción'), paginas: pages },
+    annotations: { readOnlyHint: true },
+  }, tool(async ({ comic: c, traduccion, paginas }: { comic: string; traduccion?: string; paginas?: number[] }) => {
+    const ws = getComic(c);
+    const tr = traduccion ? translationId(ws, traduccion) : undefined;
+    return ok(pagesArg(ws, paginas).map((i) => { const p = pageInfo(ws, i, tr); return { pagina: p.pagina, textos: p.textos.map(({ forma: _, ...t }) => t) }; }));
+  }));
+
+  server.registerTool('escribir_textos', {
+    title: 'Escribir textos',
+    description: 'Escribe lo que dicen las regiones en una traducción (o en la transcripción): {id de región: texto}. Un texto vacío lo borra.',
+    inputSchema: { comic, traduccion: z.string().describe('Id o idioma de la traducción (la transcripción también vale)'), textos: z.record(z.string(), z.string()) },
+  }, tool(async ({ comic: c, traduccion, textos }: { comic: string; traduccion: string; textos: Record<string, string> }) => {
+    const ws = getComic(c);
+    const id = translationId(ws, traduccion);
+    const known = new Set(allTexts(ws).map((x) => x.t.id));
+    const bad = Object.keys(textos).filter((k) => !known.has(k));
+    if (bad.length) throw new Error(`No existen estas regiones: ${bad.join(', ')}.`);
+    const f = ws.translations[id];
+    for (const [k, v] of Object.entries(textos)) { if (v.trim()) f.texts[k] = v; else delete f.texts[k]; }
+    return ok({ traduccion: id, escritos: Object.keys(textos).length, total: `${Object.keys(f.texts).length} de ${known.size}` });
+  }));
+
+  server.registerTool('anadir_traduccion', {
+    title: 'Añadir una traducción',
+    description: 'Añade una traducción (o la transcripción del texto de las imágenes, si no la hay). Devuelve su id para escribir_textos.',
+    inputSchema: {
+      comic, idioma: z.string().describe('Idioma (BCP 47: es-ES, es-419, en, fr, pt-BR…)'),
+      nombre: z.string().optional().describe('Para distinguirla de otras del mismo idioma'),
+      transcripcion: z.boolean().optional().describe('Es el texto rotulado en las imágenes, no una traducción'),
+      procedencia: z.enum(['human', 'machine']).optional().describe('machine si es traducción automática sin revisar'),
+      herramienta: z.string().optional().describe('Con procedencia machine: el modelo o motor que la hizo'),
+    },
+  }, tool(async ({ comic: c, idioma, nombre, transcripcion, procedencia, herramienta }: { comic: string; idioma: string; nombre?: string; transcripcion?: boolean; procedencia?: 'human' | 'machine'; herramienta?: string }) => {
+    const ws = getComic(c);
+    const from = ws.manifest.translations?.find((r) => r.lettering === 'image')?.id;
+    const source = transcripcion ? { type: 'original' as const } : procedencia === 'machine'
+      ? { type: 'machine' as const, ...(from ? { from } : {}), tool: herramienta ?? 'IA' } : { type: 'human' as const, ...(from ? { from } : {}) };
+    const ref = addTranslation(ws, { lang: idioma, ...(nombre ? { label: nombre } : {}), lettering: transcripcion ? 'image' : 'text', source });
+    return ok({ id: ref.id, idioma: ref.lang, tipo: ref.lettering === 'image' ? 'transcripción' : 'traducción' });
+  }));
+
+  server.registerTool('editar_ficha', {
+    title: 'Editar la ficha',
+    description: 'Cambia los metadatos de la ficha (los campos de metadata de la especificación Koma): title y series.title ({idioma: texto}), unit ({type: volume|chapter|issue|episode|oneshot|special, number}), readingDirection (ltr|rtl), layout (paged|scrolled), categories, genres, tags, synopsis, creators… Se mezcla con lo que haya; un campo con null se quita.',
+    inputSchema: { comic, ficha: z.record(z.string(), z.unknown()) },
+  }, tool(async ({ comic: c, ficha }: { comic: string; ficha: Record<string, unknown> }) => {
+    const ws = getComic(c);
+    const md = { ...(ws.manifest.metadata ?? {}) } as Record<string, unknown>;
+    for (const [k, v] of Object.entries(ficha)) { if (v === null) delete md[k]; else md[k] = v; }
+    ws.manifest.metadata = md as Manifest['metadata'];
+    return ok({ ficha: ws.manifest.metadata });
+  }));
+
+  server.registerTool('editar_indice', {
+    title: 'Editar el índice',
+    description: 'Sustituye el índice (capítulos, episodios, portada…). Cada entrada va desde su página hasta la anterior a la siguiente. Tipos: chapter, episode, cover, preface, extra, afterword, credits, other.',
+    inputSchema: {
+      comic,
+      entradas: z.array(z.object({ tipo: z.string(), pagina: z.number().int().describe('Página donde empieza (desde 1)'), numero: z.string().optional(), titulo: z.string().optional() })),
+    },
+  }, tool(async ({ comic: c, entradas }: { comic: string; entradas: { tipo: string; pagina: number; numero?: string; titulo?: string }[] }) => {
+    const ws = getComic(c);
+    const pagesL = ws.manifest.pages;
+    const lang = ws.manifest.translations?.find((r) => r.lettering === 'image')?.lang ?? 'und';
+    const sorted = [...entradas].sort((a, b) => a.pagina - b.pagina);
+    const used = new Set(pagesL.flatMap((p) => [p.id, ...(p.panels ?? []).map((v) => v.id), ...(p.texts ?? []).map((t) => t.id)]));
+    const unique = (s: string) => { let id = s, n = 2; while (used.has(id)) id = `${s}-${n++}`; used.add(id); return id; };
+    const contents: ContentsEntry[] = sorted.map((e, k) => {
+      const start = pageIndex(ws, e.pagina), next = sorted[k + 1];
+      const end = next ? pageIndex(ws, next.pagina) - 1 : pagesL.length - 1;
+      if (end < start) throw new Error(`Dos entradas empiezan en la página ${e.pagina}.`);
+      const prefix = e.tipo === 'episode' ? 'ep' : e.tipo === 'chapter' ? 'ch' : e.tipo;
+      return { id: unique(e.numero ? `${prefix}-${e.numero}` : prefix), type: e.tipo, ...(e.numero ? { number: e.numero } : {}), ...(e.titulo ? { title: { [lang]: e.titulo } } : {}), start: pagesL[start].id, end: pagesL[end].id };
+    });
+    // Los títulos traducidos de entradas que ya no existen dejarían claves sueltas (S3).
+    for (const f of Object.values(ws.translations)) { delete f.contents; delete f.contentsSynopsis; }
+    if (contents.length) ws.manifest.contents = contents; else delete ws.manifest.contents;
+    return ok({ indice: contents });
+  }));
+
+  server.registerTool('validar', {
+    title: 'Validar',
+    description: 'Comprueba el cómic con el validador de referencia de la especificación Koma (como se guardaría). Devuelve los errores y avisos.',
+    inputSchema: { comic },
+    annotations: { readOnlyHint: true },
+  }, tool(async ({ comic: c }: { comic: string }) => {
+    const ws = getComic(c);
+    let v: typeof import('koma-validate');
+    try { v = await import('koma-validate'); } catch { throw new Error('El validador (koma-validate) no está instalado junto a koma-js.'); }
+    const tmp = join(tmpdir(), `koma-mcp-${process.pid}-${Date.now()}.cbz`);
+    try {
+      await saveWorkspace(ws, tmp);
+      const r = v.validatePackage(v.openCbz(tmp));
+      const issues = r.issues.map((x) => ({ nivel: x.level, regla: x.rule, donde: x.path, mensaje: x.message }));
+      return ok({ valido: !issues.some((x) => x.nivel === 'error'), errores: issues.filter((x) => x.nivel === 'error').length, avisos: issues.length - issues.filter((x) => x.nivel === 'error').length, problemas: issues });
+    } finally {
+      await rm(tmp, { force: true });
+    }
+  }));
+
+  server.registerTool('guardar', {
+    title: 'Guardar',
+    description: 'Guarda el cómic como CBZ Koma (koma.json, traducciones, ComicInfo.xml coherente e imágenes sin recomprimir). Por defecto, <nombre>.koma.cbz junto al original; no sobrescribe un archivo que exista salvo con sobrescribir.',
+    inputSchema: { comic, ruta: z.string().optional(), sobrescribir: z.boolean().optional() },
+    annotations: { destructiveHint: true },
+  }, tool(async ({ comic: c, ruta, sobrescribir }: { comic: string; ruta?: string; sobrescribir?: boolean }) => {
+    const ws = getComic(c);
+    const out = resolve(ruta ?? suggestedOutput(ws));
+    if (existsSync(out) && !sobrescribir) throw new Error(`Ya existe ${out}. Para sobrescribirlo, pide confirmación al usuario y usa sobrescribir: true, o elige otra ruta.`);
+    // Si se sobrescribe el archivo abierto, se escribe aparte y se sustituye al final.
+    const tmp = `${out}.koma-tmp`;
+    await saveWorkspace(ws, tmp);
+    const { rename } = await import('node:fs/promises');
+    await rename(tmp, out);
+    return ok({ guardado: out });
+  }));
+
+  server.registerTool('cerrar', {
+    title: 'Cerrar el cómic',
+    description: 'Cierra un cómic abierto (lo no guardado se pierde).',
+    inputSchema: { comic },
+  }, tool(async ({ comic: c }: { comic: string }) => {
+    const ws = getComic(c);
+    await ws.close();
+    comics.delete(c);
+    return ok({ cerrado: c });
+  }));
+
+  server.registerPrompt('preparar_comic', {
+    title: 'Preparar un cómic',
+    description: 'Prepara un cómic de principio a fin: viñetas, textos, OCR, revisión y, si se pide, traducción.',
+    argsSchema: { ruta: z.string().describe('Ruta del cómic'), traducir_a: z.string().optional().describe('Idioma al que traducir (opcional)') },
+  }, ({ ruta, traducir_a }: { ruta: string; traducir_a?: string }) => ({
+    messages: [{ role: 'user' as const, content: { type: 'text' as const, text:
+      `Prepara el cómic ${ruta} con las herramientas de koma: ábrelo; detecta las viñetas y revísalas página a página con ver_pagina, corrigiendo con fijar_vinetas; detecta los bocadillos y cartelas y revísalos igual (corrige con fijar_textos los que falten, sobren o no encajen); lee el texto con OCR y revisa la transcripción, sobre todo lo de poca seguridad; ${traducir_a ? `tradúcelo a ${traducir_a} con anadir_traduccion y escribir_textos, como un traductor de cómic; ` : ''}valida y guárdalo. Ve contándome qué corriges.` } }],
+  }));
+
+  // Se cierra todo al terminar.
+  const closeAll = async () => { for (const e of engines.values()) await e.close().catch(() => {}); for (const ws of comics.values()) await ws.close().catch(() => {}); };
+  process.on('SIGINT', () => { closeAll().finally(() => process.exit(0)); });
+  await server.connect(new StdioServerTransport());
+}
+

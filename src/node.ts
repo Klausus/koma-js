@@ -511,3 +511,6 @@ export async function writeCbzFile(path: string, manifest: Manifest, files: Inpu
     await new Promise<void>((res) => out.end(res));
   }
 }
+
+export { ensureOcrModel, komaCacheDir, loadLexicon, ocrEngine } from './ocr-node.ts';
+export type { OcrEngine } from './ocr-node.ts';
