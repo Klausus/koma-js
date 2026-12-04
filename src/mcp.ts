@@ -29,8 +29,10 @@ const INSTRUCTIONS = `Herramientas para preparar cómics, mangas y webtoons en f
 Flujo habitual:
 1. abrir_comic con la ruta del archivo (CBZ, carpeta de imágenes, CBR, PDF, EPUB…).
 2. detectar_vinetas en todo el cómic; después, ver_pagina con marcas «vinetas» y corregir con fijar_vinetas lo que no cuadre (viñetas partidas, unidas, que faltan, orden de lectura).
-3. detectar_textos; ver_pagina con marcas «textos» y corregir con fijar_textos (bocadillos que faltan, que sobran —dibujo marcado como bocadillo— o mal ajustados; cartelas y onomatopeyas también son textos).
-4. leer_ocr (indica el idioma de las imágenes si el cómic no tiene transcripción; en español revisa con diccionario lo leído); revisar con ver_textos —y revisar_textos para lo corregido a mano— y corregir con escribir_textos en la transcripción.
+3. detectar_textos; ver_pagina con marcas «textos» y corregir con fijar_textos (bocadillos que faltan, que sobran —sobre todo caras y dibujo marcados como bocadillo— o mal ajustados; cartelas, carteles y onomatopeyas también son textos, incluidas las pequeñas). Un bocadillo, una región: si la detección une dos bocadillos pegados (o un globo doble), sepáralos.
+4. leer_ocr (indica el idioma de las imágenes si el cómic no tiene transcripción; en español revisa con diccionario lo leído); revisar con ver_textos —y revisar_textos para lo corregido a mano— y corregir con escribir_textos en la transcripción. Revisa cada texto de cerca, con la zona de ver_pagina, y no a partir de la página entera: ahí se leen mal los signos y las letras parecidas.
+   La transcripción es lo que pone en la imagen, letra a letra y signo a signo: no corrijas al rotulista (si pone «SI» sin tilde o «¿¡», se deja así), no añadas ni quites signos («¡¿…?!», «...», «..», «:», «~», «—»), conserva las letras repetidas tal cual («¿QUÉEE?», «UUUUUH...») y no cambies palabras que parezcan erratas sin mirarlas («LITERATURA» no es «LITERALMENTE»). Une las líneas y las palabras partidas con guion de final de línea. Las mayúsculas, como en la imagen.
+   Onomatopeyas: si la edición rotula la traducción junto a la original (japonesa, coreana…), marca la traducción como región sfx con su texto, y la original solo si no tiene traducción, escrita tal cual en su escritura.
 5. Traducir: anadir_traduccion con el idioma de destino y escribir_textos con la traducción de cada texto. Traduce como un traductor de cómic: tono de cada personaje, nombres coherentes, frases repartidas entre bocadillos, onomatopeyas adaptadas.
 6. editar_ficha y editar_indice si hace falta.
 7. Si se pide paralaje: calcular_profundidad, con las viñetas y los textos ya revisados (cada viñeta se calcula por separado y los textos quedan quietos; si después cambian, el mapa queda desactualizado y hay que recalcularlo). Comprueba con ver_profundidad que las figuras salen más claras (cerca) que el fondo.
@@ -324,7 +326,7 @@ export async function serveMcp() {
 
   server.registerTool('escribir_textos', {
     title: 'Escribir textos',
-    description: 'Escribe lo que dicen las regiones en una traducción (o en la transcripción): {id de región: texto}. Un texto vacío lo borra.',
+    description: 'Escribe lo que dicen las regiones en una traducción (o en la transcripción): {id de región: texto}. Un texto vacío lo borra. En la transcripción, lo que pone en la imagen letra a letra y signo a signo, sin corregir al rotulista.',
     inputSchema: { comic, traduccion: z.string().describe('Id o idioma de la traducción (la transcripción también vale)'), textos: z.record(z.string(), z.string()) },
   }, tool(async ({ comic: c, traduccion, textos }: { comic: string; traduccion: string; textos: Record<string, string> }) => {
     const ws = getComic(c);
@@ -512,7 +514,7 @@ export async function serveMcp() {
     },
   }, ({ ruta, traducir_a, paralaje }: { ruta: string; traducir_a?: string; paralaje?: string }) => ({
     messages: [{ role: 'user' as const, content: { type: 'text' as const, text:
-      `Prepara el cómic ${ruta} con las herramientas de koma: ábrelo; detecta las viñetas y revísalas página a página con ver_pagina, corrigiendo con fijar_vinetas; detecta los bocadillos y cartelas y revísalos igual (corrige con fijar_textos los que falten, sobren o no encajen); lee el texto con OCR y revisa la transcripción, sobre todo lo de poca seguridad; ${traducir_a ? `tradúcelo a ${traducir_a} con anadir_traduccion y escribir_textos, como un traductor de cómic; ` : ''}${paralaje && !/^no?$/i.test(paralaje.trim()) ? 'con las viñetas y los textos ya revisados, calcula la profundidad para el paralaje y comprueba algunas páginas con ver_profundidad; ' : ''}valida y guárdalo. Ve contándome qué corriges.` } }],
+      `Prepara el cómic ${ruta} con las herramientas de koma: ábrelo; detecta las viñetas y revísalas página a página con ver_pagina, corrigiendo con fijar_vinetas; detecta los bocadillos y cartelas y revísalos igual (corrige con fijar_textos los que falten, sobren o no encajen, y separa los bocadillos pegados: uno por región); lee el texto con OCR y revisa la transcripción texto a texto, de cerca con la zona de ver_pagina, para que diga lo que pone en la imagen letra a letra y signo a signo;${traducir_a ? `tradúcelo a ${traducir_a} con anadir_traduccion y escribir_textos, como un traductor de cómic; ` : ''}${paralaje && !/^no?$/i.test(paralaje.trim()) ? 'con las viñetas y los textos ya revisados, calcula la profundidad para el paralaje y comprueba algunas páginas con ver_profundidad; ' : ''}valida y guárdalo. Ve contándome qué corriges.` } }],
   }));
 
   // Se cierra todo al terminar.

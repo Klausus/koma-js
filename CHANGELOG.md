@@ -38,6 +38,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 - OCR (PP-OCRv5): el procesado de koma-studio pasa a koma-js (`readRegion`, líneas, signos «¡» y «¿», guiones, reglas del español, corrección con diccionario, `OCR_MODELS`) y, en Node, `ocrEngine` con ONNX Runtime (dependencia opcional) y los modelos descargados a la caché de koma. `koma ocr` detecta los bocadillos que falten, lee el texto y lo escribe en la transcripción. Revisión con diccionario en español (`DICTIONARIES`, `buildLexicon`, `reviewTexts`; en Node, `loadLexicon`), por defecto en `koma ocr` y en el MCP (`leer_ocr`, `revisar_textos`).
 - Espacio de trabajo en Node (`openWorkspace`, `saveWorkspace`, detectar viñetas y textos, traducciones, OCR) y `renderOverlay` (la página con lo marcado, numerado).
 - Servidor MCP (`koma mcp`): abrir, ver páginas con lo marcado, detectar y corregir viñetas y bocadillos, OCR, textos, traducciones, ficha, índice, validar y guardar. El SDK de MCP y zod son dependencias opcionales.
+  - Probado con Claude Code, Codex y Antigravity. Los puntos de los polígonos ya no se describen como tupla: Codex descartaba `fijar_vinetas` y `fijar_textos`.
+  - Instrucciones afinadas tras medir con 25 páginas: transcribir letra a letra y signo a signo sin corregir al rotulista, revisar cada texto de cerca, un bocadillo por región y un criterio para las onomatopeyas con traducción rotulada.
 - Profundidad y paralaje desde koma-studio:
   - `DEPTH_MODELS` (Depth Anything V2 Small int8, fp16 y fp32, fijados por commit y huella), `checkDepthOutput`, `depthKey` y `depthResourceName`.
   - `createParallax`: el paralaje con WebGL2, sin efecto goma (mapa ampliado con los saltos afilados y huecos rellenos con el fondo).

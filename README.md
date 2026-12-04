@@ -343,6 +343,19 @@ o en Claude Desktop (`claude_desktop_config.json`):
 { "mcpServers": { "koma": { "command": "node", "args": ["/ruta/a/koma-js/dist/cli.js", "mcp"] } } }
 ```
 
+En Codex (`~/.codex/config.toml`; sin `default_tools_approval_mode`, Codex pide permiso en cada llamada y en `codex exec` las rechaza):
+
+```toml
+[mcp_servers.koma]
+command = "node"
+args = ["/ruta/a/koma-js/dist/cli.js", "mcp"]
+default_tools_approval_mode = "approve"
+```
+
+En Antigravity: `agy mcp add koma node /ruta/a/koma-js/dist/cli.js mcp`; en modo no interactivo (`agy -p`), con el permiso `mcp(koma/*)` en `permissions.allow`.
+
+Medido con 25 páginas de muestra (manga, cómic y webtoon en español; diciembre de 2026): Claude Opus 5.5 con esfuerzo medio es lo más equilibrado (99,6 % de los textos bien transcritos, ~54 s y ~0,35 $ por página a precio de API); Opus con esfuerzo alto y Codex (gpt-6.2-sol) dan la misma calidad; Sonnet 5.5 es más barato (~0,15 $) pero falla en los signos y la puntuación (~95 %), y Gemini 4 Hydrogen (Antigravity, cuenta gratuita) ronda el 92 % y su cupo da para unas 25 páginas a la semana. Los detalles, en la [D38 de koma](https://github.com/Klausus/koma/blob/main/docs/PROYECTO.md).
+
 Nada se escribe en el disco hasta `guardar`. Necesita `@modelcontextprotocol/sdk` y `zod` (dependencias opcionales, se instalan con koma-js); `validar` usa el validador de referencia (`koma-validate`).
 
 ## API principal
