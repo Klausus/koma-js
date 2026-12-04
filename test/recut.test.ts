@@ -2,7 +2,7 @@
 // viñetas y textos reubicados, índice e ids).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { autoCuts, cutCrosses, extent, fitCuts, planRecut, snapCut, stripCuts, stripGaps, stripSpans, type Manifest, type Page } from '../src/index.ts';
+import { autoCuts, composeTramo, cutCrosses, defaultMaxHeight, extent, fitCuts, planRecut, snapCut, stripCuts, stripGaps, stripSpans, type Manifest, type Page } from '../src/index.ts';
 
 /** Tira de 100 px de ancho: tres tramos de 1000 px y viñetas a 0–300, 400–1200 (cruza), 1300–1500, 2100–2900. */
 function strip(): Manifest {
@@ -105,4 +105,35 @@ test('plan: los cortes de siempre no cambian nada; ids que no siguen un patrón 
   assert.deepEqual(plan.contents!.map((c) => [c.start, c.end]), [['p1', 'p4'], ['p3', 'p3']]);
   // El inicio de capítulo siempre es un corte, aunque no venga en la lista.
   assert.deepEqual(planRecut(m, []).tramos.map((t) => t.top), [0, 2000]);
+});
+
+test('composición de un tramo nuevo: filas copiadas tal cual y, con otro ancho, escaladas', async () => {
+  // Dos tramos de 4 px de ancho y 10 de alto; cada fila, gris con el valor de su índice en la tira.
+  const px = (w: number, h: number, base: number) => {
+    const data = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.set([base + y, base + y, base + y, 255], (y * w + x) * 4);
+    return { width: w, height: h, data };
+  };
+  const m: Manifest = { koma: '0.1', metadata: { layout: 'scrolled' }, pages: [
+    { id: 'p1', image: '1.png', width: 4, height: 10 }, { id: 'p2', image: '2.png', width: 4, height: 10 },
+  ] };
+  const src = [px(4, 10, 0), px(4, 10, 10)];
+  const plan = planRecut(m, [{ y: 5 }, { y: 15 }]);
+  assert.equal(plan.tramos.length, 3);
+  const mid = await composeTramo(plan, 1, (k) => src[k]);
+  assert.equal(mid.height, 10);
+  assert.deepEqual([...Array(10).keys()].map((y) => mid.data[y * 16]), [5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  // El segundo tramo, de 2 px de ancho y 5 de alto, se escala al ancho de la tira (4 × 10).
+  const m2: Manifest = { ...m, pages: [m.pages[0], { id: 'p2', image: '2.png', width: 2, height: 5 }] };
+  const src2 = [px(4, 10, 0), px(2, 5, 100)];
+  const plan2 = planRecut(m2, [{ y: 5 }]);
+  const last = await composeTramo(plan2, 1, (k) => src2[k]);
+  assert.equal(last.width, 4);
+  assert.equal(last.height, 15);
+  assert.deepEqual([...Array(5).keys()].map((y) => last.data[y * 16]), [5, 6, 7, 8, 9]);
+  // Ampliado en vertical al doble: las filas van de 100 a 104, en orden y sin huecos blancos.
+  const rows = [...Array(10).keys()].map((y) => last.data[(5 + y) * 16]);
+  assert.ok(rows.every((v, i) => v >= 100 && v <= 104 && (i === 0 || v >= rows[i - 1])), rows.join(','));
+  assert.equal(defaultMaxHeight({ ...m, pages: [{ ...m.pages[0], width: 1200 }] }), 4800);
+  assert.equal(defaultMaxHeight({ ...m, pages: [{ ...m.pages[0], width: 2500 }] }), 8000);
 });

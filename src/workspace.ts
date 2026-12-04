@@ -12,7 +12,11 @@ import { ZipReader } from './zip.ts';
 import { analyseBubbles, type DetectedBubble } from './bubbles.ts';
 import { bbox, contains } from './geometry.ts';
 import { canonicalLang } from './lang.ts';
-import { importPath, nodeDecoder, openInput, writeCbzFile } from './node.ts';
+import { findWebpEncoder, importPath, nodeDecoder, nodeEncoder, openInput, writeCbzFile } from './node.ts';
+import { encodePng, isGray } from './png.ts';
+import { encodeJpeg, jpegInfo, type JpegInfo } from './jpeg.ts';
+import { composeTramo, planRecut, type RecutTramo, type StripCut } from './recut.ts';
+import type { ImageFormat } from './transform.ts';
 import { detectPanels, orderPanels } from './panels.ts';
 import type { Pixels } from './pixels.ts';
 import type { InputFile } from './import.ts';
@@ -375,6 +379,130 @@ export function reviewTranslation(ws: Workspace, trId: string, lexicon: Lexicon,
     if (opts.apply && v.fixes.length) file.texts[id] = v.text;
   }
   return out;
+}
+
+// --- Tira vertical: volver a cortar los tramos (D34) -------------------------------------------------
+
+export interface RecutStripResult {
+  /** Los cortes eran ya esos: no cambia nada. */
+  unchanged: boolean;
+  before: number;
+  after: number;
+  /** Tramos compuestos de nuevo y tramos que conservan su imagen tal cual. */
+  made: number;
+  kept: number;
+  /** Bytes de las imágenes nuevas y de las originales a las que sustituyen. */
+  madeBytes: number;
+  replacedBytes: number;
+  /** Viñetas y textos que cruzan un corte (desbordan, §6.5.1). */
+  crossing: number;
+  /** Textos que dejan de apuntar a su viñeta, porque ahora empiezan en otro tramo. */
+  unlinked: string[];
+}
+
+const FORMAT_OF: Record<string, ImageFormat> = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', webp: 'webp' };
+const EXT_OF: Record<ImageFormat, string> = { png: 'png', jpeg: 'jpg', webp: 'webp' };
+
+/**
+ * Vuelve a cortar la tira vertical por esos cortes (`planRecut`): compone las imágenes de los tramos
+ * que cambian y conserva tal cual las de los que no. Los tramos nuevos van, por defecto, en el formato del
+ * tramo original del que salen (WebP solo si hay un codificador en el sistema, y si no, JPEG), o en PNG
+ * (sin pérdida) con `format: 'png'`. En JPEG, sin `quality`, con las tablas de cuantización y el
+ * submuestreo del original: la misma calidad y casi el mismo tamaño. En WebP, `quality` o 90. Viñetas, textos y traducciones conservan sus
+ * ids; las páginas y sus imágenes se renumeran. Los mapas de profundidad de los tramos que cambian se quitan.
+ */
+export async function recutStrip(ws: Workspace, cuts: StripCut[], o: { format?: 'png' | 'same'; quality?: number; onTramo?: (done: number, total: number) => void } = {}): Promise<RecutStripResult> {
+  const m = ws.manifest;
+  if (m.metadata?.layout !== 'scrolled') throw new Error('Solo se puede volver a cortar una tira vertical (webtoon, layout "scrolled").');
+  const fileOf = (k: number) => {
+    const f = ws.files.find((x) => x.name === m.pages[k].image);
+    if (!f) throw new Error(`Falta la imagen del tramo ${k + 1} (${m.pages[k].image}).`);
+    return f;
+  };
+  const webp = o.format !== 'png' && !!(await findWebpEncoder());
+  const formatOf = (t: RecutTramo): ImageFormat => {
+    if (o.format === 'png') return 'png';
+    const f = FORMAT_OF[/\.([^./]+)$/.exec(m.pages[t.pieces[0].page].image)?.[1].toLowerCase() ?? ''] ?? 'png';
+    return f === 'webp' && !webp ? 'jpeg' : f;
+  };
+  const plan = planRecut(m, cuts, { ext: (t) => EXT_OF[formatOf(t)] });
+  const before = m.pages.length;
+  if (plan.unchanged) return { unchanged: true, before, after: before, made: 0, kept: before, madeBytes: 0, replacedBytes: 0, crossing: plan.crossing, unlinked: [] };
+
+  // Los tramos nuevos, de uno en uno; de los originales, solo se guardan decodificados los que aún hacen falta.
+  const todo = plan.tramos.flatMap((t, j) => (t.keep === undefined ? [j] : []));
+  const decoded = new Map<number, Pixels>();
+  const source = async (k: number) => {
+    let px = decoded.get(k);
+    if (!px) {
+      px = await nodeDecoder(await fileOf(k).read(), m.pages[k].image);
+      if (!px) throw new Error(`No se ha podido decodificar la imagen del tramo ${k + 1} (${m.pages[k].image}).`);
+      decoded.set(k, px);
+    }
+    return px;
+  };
+  // Cabecera JPEG de cada original (tablas, submuestreo), para recomprimir con su misma calidad.
+  const heads = new Map<number, JpegInfo | undefined>();
+  const headOf = async (k: number) => {
+    if (!heads.has(k)) {
+      const f = fileOf(k);
+      // Las tablas suelen ir al principio; si antes hay metadatos grandes (EXIF, ICC), se lee entero.
+      let info = f.readHead ? jpegInfo(await f.readHead(1 << 16)) : undefined;
+      if (!info?.luma) info = jpegInfo(await f.read());
+      heads.set(k, info);
+    }
+    return heads.get(k);
+  };
+  const encode = async (px: Pixels, format: ImageFormat, t: RecutTramo) => {
+    // PNG con la compresión máxima: los tramos nuevos ocupan como los originales (con la normal, un 3 % más).
+    if (format === 'png') return encodePng(px, isGray(px), 9);
+    if (format === 'jpeg') {
+      const info = await headOf(t.pieces[0].page);
+      const gray = info?.components === 1;
+      if (o.quality === undefined && info?.luma) return encodeJpeg(px, { luma: info.luma, chroma: info.chroma, sampling: info.sampling, gray });
+      return encodeJpeg(px, { quality: o.quality ?? info?.quality ?? 90, ...(info ? { sampling: info.sampling } : {}), gray });
+    }
+    return nodeEncoder(px, format, o.quality ?? 90, false);
+  };
+  const made = new Map<number, Uint8Array>();
+  for (const [n, j] of todo.entries()) {
+    const px = await composeTramo(plan, j, source);
+    const format = formatOf(plan.tramos[j]);
+    const bytes = await encode(px, format, plan.tramos[j]);
+    if (!bytes) throw new Error(`No se ha podido codificar el tramo ${j + 1} en ${format}.`);
+    made.set(j, bytes);
+    const later = new Set(todo.slice(n + 1).flatMap((x) => plan.tramos[x].pieces.map((p) => p.page)));
+    for (const k of decoded.keys()) if (!later.has(k)) decoded.delete(k);
+    o.onTramo?.(n + 1, todo.length);
+  }
+
+  // Bytes de los originales que se sustituyen (los que no se conservan tal cual).
+  const keptIdx = new Set(plan.tramos.flatMap((t) => (t.keep !== undefined ? [t.keep] : [])));
+  let replacedBytes = 0;
+  for (let k = 0; k < before; k++) if (!keptIdx.has(k)) replacedBytes += (await fileOf(k).read()).length;
+
+  const images = plan.tramos.map((t, j): InputFile => {
+    const name = plan.pages[j].image;
+    if (t.keep !== undefined) { const f = fileOf(t.keep); return { name, read: f.read, ...(f.readHead ? { readHead: f.readHead } : {}) }; }
+    const bytes = made.get(j)!;
+    return { name, read: async () => bytes, readHead: async (n: number) => bytes.subarray(0, n) };
+  });
+  const keys: Record<string, string> = {};
+  plan.tramos.forEach((t, j) => {
+    const old = t.keep !== undefined ? m.pages[t.keep].id : undefined;
+    if (old && ws.depthKeys[old]) keys[plan.pages[j].id] = ws.depthKeys[old];
+  });
+  const oldNames = new Set(m.pages.map((p) => p.image));
+  ws.files = [...ws.files.filter((f) => !oldNames.has(f.name)), ...images];
+  m.pages = plan.pages;
+  if (plan.contents) m.contents = plan.contents;
+  ws.depthKeys = keys;
+  syncDepthExtension(ws);
+  pixelCache.delete(ws);
+  return {
+    unchanged: false, before, after: plan.pages.length, made: made.size, kept: plan.pages.length - made.size,
+    madeBytes: [...made.values()].reduce((a, b) => a + b.length, 0), replacedBytes, crossing: plan.crossing, unlinked: plan.unlinked,
+  };
 }
 
 // --- Profundidad (extensión depth, spec §10.1) ------------------------------------------------------

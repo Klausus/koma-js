@@ -18,7 +18,7 @@ Un archivo Koma es un `.cbz` normal con un `koma.json` dentro. `koma-js` abre lo
   - tira vertical con desbordamiento.
 - **Lectura tolerante** (spec §6.6): ignora los campos desconocidos y aplica los ficheros externos junto al CBZ (spec §2.3).
 - **Importador:** convierte una carpeta de imágenes, un CBZ o un CBR sin `koma.json` en un CBZ Koma, y escribe el CBZ en streaming.
-- **Dependencias mínimas:** [fflate](https://github.com/101arrowz/fflate) para comprimir y descomprimir y, solo en la parte de Node, [jpeg-js](https://github.com/eugeneware/jpeg-js) para detectar viñetas en JPEG.
+- **Dependencias mínimas:** [fflate](https://github.com/101arrowz/fflate) para comprimir y descomprimir y, solo en la parte de Node, [jpeg-js](https://github.com/eugeneware/jpeg-js) para decodificar JPEG. Los codificadores PNG y JPEG son propios.
 
 ## Instalación
 
@@ -214,7 +214,7 @@ await imp.close();
 - **Los tramos se conservan intactos**, sin recodificar: un lector de CBZ clásico los ve igual que antes.
 - **Las viñetas se detectan solas**, buscando los huecos de color uniforme entre ellas a lo largo de la tira entera. Las que cruzan de un tramo a otro se expresan con **desbordamiento** (spec §6.5.1).
 - **Con tramos de anchos distintos** no se puede desbordar (S22): esas viñetas se parten en un trozo por tramo, con aviso.
-- **Volver a cortar los tramos** entre viñetas se hace aparte, con `planRecut` (abajo); el editor [koma-studio](https://github.com/Klausus/koma-studio) lo hace con la tira a la vista.
+- **Volver a cortar los tramos** entre viñetas se hace aparte (abajo): con `koma recut`, desde el servidor MCP (`cortar_tira`) o en el editor [koma-studio](https://github.com/Klausus/koma-studio), con la tira a la vista.
 
 Detectar viñetas requiere decodificar las imágenes:
 - en Node, PNG con un decodificador propio y JPEG con [jpeg-js](https://github.com/eugeneware/jpeg-js), en JavaScript puro;
@@ -250,11 +250,20 @@ const plan = planRecut(manifest, cuts);
 ```
 
 - **Sin píxeles:** el plan dice qué trozo de cada tramo original va en cada tramo nuevo, y quien lo usa compone las imágenes. Los tramos que no cambian (`keep`) conservan su imagen tal cual.
+- **Componer las imágenes:** `composeTramo(plan, j, source)` hace la de un tramo nuevo en JavaScript puro (y escala los trozos de tramos con otro ancho); el editor usa un canvas del navegador, más rápido. En Node, `recutStrip(ws, cuts)` (`koma-js/node`) lo hace todo sobre un cómic abierto: compone y codifica los tramos que cambian, en el formato de los originales (en JPEG, con sus mismas tablas de cuantización y su submuestreo: la misma calidad y casi el mismo tamaño) o en PNG (`format: 'png'`, con la compresión máxima), y quita los mapas de profundidad de esos tramos.
 - **Los inicios de capítulo** son siempre cortes y no se mueven.
 - **Un corte parte una viñeta** solo si pasa por dentro de ella (`cutCrosses`), no si pasa justo por su borde. `fitCuts` lleva cada corte que parte algo al hueco más cercano y deja los demás donde están; `autoCuts` corta la tira desde cero.
 - **Viñetas y textos** conservan su `id`, su orden y sus traducciones, y se anclan en el tramo nuevo donde empiezan. Si un corte los parte, desbordan al tramo siguiente (spec §6.5.1). Un texto que pasa a empezar en otro tramo que su viñeta deja de apuntarla (S2).
 - **Ids e imágenes:** si las páginas siguen el patrón `p1`, `p2`…, se renumeran, y las imágenes se nombran `001.png`, `002.png`… en la carpeta de su tramo, para que el orden natural de los nombres sea el de lectura (S12).
 - **El índice** (`contents`) se actualiza.
+
+```sh
+npx koma recut "Episodio 27.cbz" --force                  # corta de nuevo por los huecos, tramos de 4 × ancho como mucho
+npx koma recut "Episodio 27.cbz" --fit --force            # mueve solo los cortes que parten algo
+npx koma recut "Episodio 27.cbz" --max-height 6000 --dry-run   # qué haría, sin guardar
+```
+
+`--cuts 5200,10400` para dar los cortes exactos (píxeles de la tira), `--png` para los tramos nuevos sin pérdida, `--quality` para JPEG o WebP (en JPEG, por defecto, la del original con sus mismas tablas) y `--panels` para detectar antes las viñetas. Los tramos nuevos ocupan casi lo mismo que los originales: medido en local con dos capítulos de webtoons comerciales, uno en JPEG (39 tramos cortados en 91) un 1,7 % más, en 9 s, y otro en PNG (37 tramos en 84) un 4,7 % más, en 72 s, porque el PNG se comprime al máximo (unos 0,9 s por tramo).
 
 **El CBR solo es una entrada:** se extrae y el resultado siempre es un CBZ. Para extraerlo se usa `bsdtar` (libarchive, licencia BSD), que viene con macOS y BSD; en Linux se instala con `libarchive-tools`. Si no está, se prueba con 7-Zip o `unrar`. En el navegador, `importImages` y `writeCbz` funcionan igual con la lista de ficheros de un ZIP o de una carpeta elegida por el usuario.
 
@@ -264,6 +273,7 @@ const plan = planRecut(manifest, cuts);
 npx koma import "Tomo 3/" --rtl --lang ja --volume 3     # → "Tomo 3.cbz"
 npx koma import "Número 12.cbr" --ltr                     # → "Número 12.cbz"
 npx koma import "Episodio 27/" --webtoon --episode 27     # → tira vertical con viñetas detectadas
+npx koma recut "Episodio 27.cbz" --force                  # tramos cortados entre viñetas
 npx koma info "Mi tomo.cbz" --lang es-MX,en
 ```
 
@@ -327,6 +337,7 @@ Calcula, en tu equipo, los mapas de profundidad del efecto de paralaje (extensi�
 | `leer_ocr`, `ver_textos`, `escribir_textos` | OCR con la seguridad de cada texto (en español, revisado con diccionario); revisar y escribir la transcripción o una traducción |
 | `revisar_textos` | Revisión con diccionario (español) de la transcripción o de una traducción: correcciones claras y palabras desconocidas; con `aplicar`, las escribe |
 | `anadir_traduccion` | Una traducción nueva (la traduce la propia IA) |
+| `ver_tira`, `cortar_tira` | En una tira vertical: los cortes entre tramos y qué parte cada uno, y volver a cortarla (mover solo los que parten algo, cortar de nuevo por los huecos o unos cortes dados; también simular) |
 | `calcular_profundidad`, `ver_profundidad` | Mapas de profundidad para el paralaje (los que faltan o están desactualizados; también quitarlos), y la página junto a su mapa para comprobarlo |
 | `editar_ficha`, `editar_indice` | Metadatos e índice de capítulos |
 | `validar`, `guardar` | Validador de referencia y CBZ Koma (no sobrescribe sin pedirlo) |
@@ -387,8 +398,9 @@ Nada se escribe en el disco hasta `guardar`. Necesita `@modelcontextprotocol/sdk
 | `importPdf(source, { render, convert })` | Importador de PDF de páginas-imagen (universal; el renderizado lo aporta quien llama). |
 | `transformImages(result, opts)`, `PRESETS`, `resizeArea` | Transformación opcional de las imágenes (universal; los codificadores los aporta quien llama). En Node: `transformPath`, `nodeEncoder`. |
 | `importWebtoon(files, { decode })`, `detectStripPanels` | Importador de tira vertical y detección de viñetas (universales). |
-| `stripCuts`, `stripGaps`, `cutCrosses`, `fitCuts`, `autoCuts`, `planRecut` | Volver a cortar la tira entre viñetas: cortes, huecos y el plan de los tramos nuevos (universales, sin píxeles). |
-| `encodePng(pixels, gray?)` | PNG de 8 bits RGB o gris, con el mejor filtro por fila (universal). |
+| `stripCuts`, `stripGaps`, `cutCrosses`, `fitCuts`, `autoCuts`, `planRecut`, `composeTramo`, `defaultMaxHeight` | Volver a cortar la tira entre viñetas: cortes, huecos, el plan de los tramos nuevos y la imagen de cada uno (universales). En Node, `recutStrip(ws, cuts)`. |
+| `encodePng(pixels, gray?, level?)`, `isGray(pixels)` | PNG de 8 bits RGB o gris, con el mejor filtro por fila (universal). |
+| `encodeJpeg(pixels, opts)`, `jpegInfo(bytes)`, `jpegQualityTable(q)` | JPEG baseline propio: submuestreo del color (4:2:0 por defecto), Huffman optimizado y calidad IJG o las tablas de otro JPEG; y la cabecera de un JPEG (tablas, submuestreo, calidad estimada). Universales. A igual calidad, un 15–20 % menos que jpeg-js. |
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `readRegion`, `cleanSpanish`, `correctSpanish`, `OCR_MODELS` | OCR: procesado de una región, reglas del español, corrección con diccionario y modelos PP-OCRv5 (universales; el motor lo aporta quien llama). |
 | `DICTIONARIES`, `buildLexicon`, `reviewTexts` | Diccionarios del español (catálogo fijado por commit y huella), léxico (nspell) y revisión de unos textos (universales; en Node, `loadLexicon` los descarga). |

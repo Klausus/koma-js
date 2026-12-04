@@ -16,10 +16,12 @@ import type { Pixels } from './pixels.ts';
 import { resizeArea } from './transform.ts';
 import { renderOverlay } from './overlay.ts';
 import { orderPanels } from './panels.ts';
+import { autoCuts, cutCrosses, defaultMaxHeight, fitCuts, planRecut, stripCuts, stripSpans, type StripCut } from './recut.ts';
+import { extent, stripLayout } from './geometry.ts';
 import type { ContentsEntry, Manifest, Shape, TextRegion } from './types.ts';
 import {
   addTranslation, allTexts, clearDepth, computeDepth, depthOf, depthState, reviewTranslation, detectPanelsIn, detectTextsIn, linkTexts, newId,
-  ocrTexts, openWorkspace, orderTexts, pagePixels, roundShape, saveWorkspace, suggestedOutput, transcription, type Workspace,
+  ocrTexts, openWorkspace, orderTexts, pagePixels, recutStrip, roundShape, saveWorkspace, suggestedOutput, transcription, type Workspace,
 } from './workspace.ts';
 import type { OcrEngine } from './ocr-node.ts';
 import type { DepthEngine } from './depth-node.ts';
@@ -30,6 +32,7 @@ Flujo habitual:
 1. abrir_comic con la ruta del archivo (CBZ, carpeta de imágenes, CBR, PDF, EPUB…).
 2. detectar_vinetas en todo el cómic; después, ver_pagina con marcas «vinetas» y corregir con fijar_vinetas lo que no cuadre (viñetas partidas, unidas, que faltan, orden de lectura).
 3. detectar_textos; ver_pagina con marcas «textos» y corregir con fijar_textos (bocadillos que faltan, que sobran —sobre todo caras y dibujo marcados como bocadillo— o mal ajustados; cartelas, carteles y onomatopeyas también son textos, incluidas las pequeñas). Un bocadillo, una región: si la detección une dos bocadillos pegados (o un globo doble), sepáralos.
+   En una tira vertical (webtoon), con las viñetas y los textos ya revisados: ver_tira y, si algún corte entre tramos parte una viñeta o un texto, o hay tramos demasiado altos, cortar_tira (antes de calcular la profundidad). Las páginas se renumeran: vuelve a mirarlas con ver_pagina.
 4. leer_ocr (indica el idioma de las imágenes si el cómic no tiene transcripción; en español revisa con diccionario lo leído); revisar con ver_textos —y revisar_textos para lo corregido a mano— y corregir con escribir_textos en la transcripción. Revisa cada texto de cerca, con la zona de ver_pagina, y no a partir de la página entera: ahí se leen mal los signos y las letras parecidas.
    La transcripción es lo que pone en la imagen, letra a letra y signo a signo: no corrijas al rotulista (si pone «SI» sin tilde o «¿¡», se deja así), no añadas ni quites signos («¡¿…?!», «...», «..», «:», «~», «—»), conserva las letras repetidas tal cual («¿QUÉEE?», «UUUUUH...») y no cambies palabras que parezcan erratas sin mirarlas («LITERATURA» no es «LITERALMENTE»). Une las líneas y las palabras partidas con guion de final de línea. Las mayúsculas, como en la imagen.
    Onomatopeyas: si la edición rotula la traducción junto a la original (japonesa, coreana…), marca la traducción como región sfx con su texto, y la original solo si no tiene traducción, escrita tal cual en su escritura.
@@ -431,6 +434,88 @@ export async function serveMcp() {
     return ok({ guardado: out });
   }));
 
+  /** Viñetas y textos que parte un corte de la tira (página desde 1 e id). */
+  function crossedBy(ws: Workspace, y: number) {
+    const L = stripLayout(ws.manifest.pages);
+    const out: string[] = [];
+    ws.manifest.pages.forEach((p, k) => {
+      for (const x of [...(p.panels ?? []), ...(p.texts ?? [])]) {
+        const e = extent(x.shape), top = L.starts[k] + e.y0 * L.heights[k], bottom = L.starts[k] + e.y1 * L.heights[k];
+        if (top < y - 1 && bottom > y + 1) out.push(`${x.id} (página ${k + 1})`);
+      }
+    });
+    return out;
+  }
+  function planSummary(ws: Workspace, cuts: StripCut[]) {
+    const plan = planRecut(ws.manifest, cuts);
+    const nuevos = plan.tramos.filter((t) => t.keep === undefined).length;
+    return { cortes: cuts.map((c) => c.y), tramos: plan.pages.length, nuevos, conservados: plan.pages.length - nuevos, altos: plan.pages.map((p) => p.height), desbordan: plan.crossing, sin_cambios: plan.unchanged };
+  }
+  function scrolled(ws: Workspace) {
+    if (ws.manifest.metadata?.layout !== 'scrolled') throw new Error('Este cómic no es una tira vertical (disposición «scrolled»): sus páginas no se vuelven a cortar.');
+  }
+
+  server.registerTool('ver_tira', {
+    title: 'Ver los cortes de la tira vertical',
+    description: 'En una tira vertical (webtoon): los tramos (páginas) con su posición en la tira, los cortes actuales entre ellos y qué viñetas o textos parte cada uno, y lo que haría cortar_tira en modo «ajustar» (mover solo los cortes que parten algo) y «automatico» (cortar de nuevo por los huecos en tramos de un alto máximo). Las posiciones van en píxeles de la tira desde arriba (al ancho del primer tramo).',
+    inputSchema: { comic, alto_maximo: z.number().int().min(400).max(16000).optional().describe('Alto máximo de un tramo en píxeles (por defecto, 4 veces el ancho, hasta 8000)') },
+    annotations: { readOnlyHint: true },
+  }, tool(async ({ comic: c, alto_maximo }: { comic: string; alto_maximo?: number }) => {
+    const ws = getComic(c);
+    scrolled(ws);
+    const m = ws.manifest, L = stripLayout(m.pages), spans = stripSpans(m);
+    const maxHeight = alto_maximo ?? defaultMaxHeight(m);
+    const cuts = stripCuts(m).map((cut, i) => {
+      const parte = cutCrosses(spans, cut.y) ? crossedBy(ws, cut.y) : [];
+      return { y: Math.round(cut.y), entre_paginas: [i + 1, i + 2], ...(cut.locked ? { inicio_de_capitulo: true } : {}), ...(parte.length ? { parte } : {}) };
+    });
+    return ok({
+      ancho: m.pages[0]?.width, alto_total: Math.round(L.total), sin_vinetas: !m.pages.some((p) => p.panels?.length),
+      tramos: m.pages.map((p, i) => ({ pagina: i + 1, desde: Math.round(L.starts[i]), alto: Math.round(L.heights[i]), vinetas: p.panels?.length ?? 0, textos: p.texts?.length ?? 0 })),
+      cortes: cuts, cortes_que_parten: cuts.filter((x) => x.parte).length,
+      alto_maximo: maxHeight,
+      ajustar: planSummary(ws, fitCuts(m, stripCuts(m), { maxHeight })),
+      automatico: planSummary(ws, autoCuts(m, { maxHeight })),
+    });
+  }));
+
+  server.registerTool('cortar_tira', {
+    title: 'Volver a cortar la tira vertical',
+    description: 'En una tira vertical (webtoon), cambia los cortes entre tramos sin partir viñetas ni textos (spec §6.5): «ajustar» mueve solo los cortes que parten algo al hueco más cercano y corta los tramos más altos que el máximo; «automatico» corta la tira de nuevo por los huecos, en tramos de alto_maximo como mucho; «cortes» usa los que se den (píxeles de la tira desde arriba, los de ver_tira). Los inicios de capítulo no se mueven. Solo se rehacen las imágenes de los tramos que cambian; viñetas, textos y traducciones conservan sus ids, y las páginas se renumeran. Los mapas de profundidad de los tramos que cambian se quitan. Hazlo con las viñetas y los textos revisados. Con simular, solo dice qué haría.',
+    inputSchema: {
+      comic,
+      modo: z.enum(['ajustar', 'automatico', 'cortes']).describe('Cómo elegir los cortes'),
+      alto_maximo: z.number().int().min(400).max(16000).optional().describe('Alto máximo de un tramo en píxeles (ajustar y automatico; por defecto, 4 veces el ancho, hasta 8000)'),
+      cortes: z.array(z.number()).optional().describe('Con modo «cortes»: alturas de los cortes en píxeles de la tira'),
+      formato: z.enum(['igual', 'png']).optional().describe('Imágenes de los tramos nuevos: «igual», en el formato y con la calidad de los originales (por defecto; lo recomendable: casi el mismo tamaño), o «png», sin pérdida pero, con originales JPEG, varias veces más pesado (4 veces en una prueba): solo si lo pide el usuario'),
+      simular: z.boolean().optional().describe('Solo decir qué haría, sin cambiar nada'),
+    },
+  }, tool(async ({ comic: c, modo, alto_maximo, cortes, formato, simular }: { comic: string; modo: 'ajustar' | 'automatico' | 'cortes'; alto_maximo?: number; cortes?: number[]; formato?: 'igual' | 'png'; simular?: boolean }) => {
+    const ws = getComic(c);
+    scrolled(ws);
+    const m = ws.manifest;
+    if (!m.pages.some((p) => p.panels?.length)) throw new Error('La tira no tiene viñetas: detéctalas (detectar_vinetas) y revísalas antes, para no cortar por medio de una.');
+    const maxHeight = alto_maximo ?? defaultMaxHeight(m);
+    let cuts: StripCut[];
+    if (modo === 'cortes') {
+      if (!cortes?.length) throw new Error('Con modo «cortes», da las alturas en cortes.');
+      const total = stripLayout(m.pages).total;
+      const bad = cortes.filter((y) => !(y > 0 && y < total));
+      if (bad.length) throw new Error(`Cortes fuera de la tira (0–${Math.round(total)}): ${bad.join(', ')}.`);
+      cuts = cortes.map((y) => ({ y }));
+    } else cuts = modo === 'ajustar' ? fitCuts(m, stripCuts(m), { maxHeight }) : autoCuts(m, { maxHeight });
+    if (simular) return ok({ simulado: true, ...planSummary(ws, cuts), parten: cuts.flatMap((x) => { const p = crossedBy(ws, x.y); return p.length ? [{ y: Math.round(x.y), parte: p }] : []; }) });
+    const r = await recutStrip(ws, cuts, { format: formato === 'png' ? 'png' : 'same' });
+    if (r.unchanged) return ok({ sin_cambios: true, tramos: r.before });
+    return ok({
+      tramos_antes: r.before, tramos: r.after, nuevos: r.made, conservados: r.kept,
+      mb_nuevos: Math.round(r.madeBytes / 1e5) / 10, mb_sustituidos: Math.round(r.replacedBytes / 1e5) / 10,
+      desbordan: r.crossing, ...(r.unlinked.length ? { textos_sin_vineta: r.unlinked } : {}),
+      paginas: m.pages.map((p, i) => ({ pagina: i + 1, id: p.id, alto: p.height, vinetas: p.panels?.length ?? 0, textos: p.texts?.length ?? 0 })),
+      nota: 'Las páginas se han renumerado: vuelve a mirarlas con ver_pagina.',
+    });
+  }));
+
   server.registerTool('calcular_profundidad', {
     title: 'Calcular la profundidad (paralaje)',
     description: 'Calcula en este equipo (Depth Anything V2 Small, en la GPU si la hay y si no en la CPU; 27–50 MB que se descargan la primera vez) los mapas de profundidad para el efecto de paralaje al leer (extensión depth). Viñeta a viñeta y sin contar los textos: hazlo con las viñetas y los textos ya revisados. Por defecto, solo las páginas sin mapa o con el mapa desactualizado. Unos segundos por página. Con quitar, borra los mapas.',
@@ -514,7 +599,7 @@ export async function serveMcp() {
     },
   }, ({ ruta, traducir_a, paralaje }: { ruta: string; traducir_a?: string; paralaje?: string }) => ({
     messages: [{ role: 'user' as const, content: { type: 'text' as const, text:
-      `Prepara el cómic ${ruta} con las herramientas de koma: ábrelo; detecta las viñetas y revísalas página a página con ver_pagina, corrigiendo con fijar_vinetas; detecta los bocadillos y cartelas y revísalos igual (corrige con fijar_textos los que falten, sobren o no encajen, y separa los bocadillos pegados: uno por región); lee el texto con OCR y revisa la transcripción texto a texto, de cerca con la zona de ver_pagina, para que diga lo que pone en la imagen letra a letra y signo a signo;${traducir_a ? `tradúcelo a ${traducir_a} con anadir_traduccion y escribir_textos, como un traductor de cómic; ` : ''}${paralaje && !/^no?$/i.test(paralaje.trim()) ? 'con las viñetas y los textos ya revisados, calcula la profundidad para el paralaje y comprueba algunas páginas con ver_profundidad; ' : ''}valida y guárdalo. Ve contándome qué corriges.` } }],
+      `Prepara el cómic ${ruta} con las herramientas de koma: ábrelo; detecta las viñetas y revísalas página a página con ver_pagina, corrigiendo con fijar_vinetas; detecta los bocadillos y cartelas y revísalos igual (corrige con fijar_textos los que falten, sobren o no encajen, y separa los bocadillos pegados: uno por región); lee el texto con OCR y revisa la transcripción texto a texto, de cerca con la zona de ver_pagina, para que diga lo que pone en la imagen letra a letra y signo a signo; si es una tira vertical (webtoon), mira los cortes entre tramos con ver_tira y, si parten viñetas o textos, corrígelos con cortar_tira; ${traducir_a ? `tradúcelo a ${traducir_a} con anadir_traduccion y escribir_textos, como un traductor de cómic; ` : ''}${paralaje && !/^no?$/i.test(paralaje.trim()) ? 'con las viñetas y los textos ya revisados, calcula la profundidad para el paralaje y comprueba algunas páginas con ver_profundidad; ' : ''}valida y guárdalo. Ve contándome qué corriges.` } }],
   }));
 
   // Se cierra todo al terminar.

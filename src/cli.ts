@@ -13,6 +13,7 @@ const HELP = `Uso:
   koma import <carpeta|archivo.cbz|archivo.cbr|archivo.pdf|libro.epub|libro.acbf|libro.divina|volumen.mokuro> [opciones]
   koma ocr <archivo.cbz|carpeta|…> --lang <idioma> [opciones]
   koma depth <archivo.cbz|carpeta|…> [opciones]
+  koma recut <tira.cbz> [opciones]
   koma mcp
 
 ocr      Lee con OCR (PP-OCRv5, en tu equipo) el texto de los bocadillos y lo escribe en la
@@ -45,6 +46,25 @@ depth    Calcula los mapas de profundidad para el paralaje (extensión depth, sp
            --device <d>         auto (por defecto), gpu (fp16), gpu-f32 o cpu (int8)
            --force              Recalcular también los mapas al día, y sobrescribir el CBZ de salida
            --clear              Quitar los mapas (de --pages o de todas) en lugar de calcularlos
+           --json               Resultado en JSON
+
+recut    Vuelve a cortar los tramos de una tira vertical (webtoon) entre viñetas (spec §6.5): sin
+         partir viñetas ni textos y en tramos de un alto máximo. Solo se rehacen las imágenes de los
+         tramos que cambian; las demás se conservan tal cual. Viñetas, textos y traducciones conservan
+         sus ids; las páginas se renumeran. Los mapas de profundidad de los tramos que cambian se quitan.
+         Necesita las viñetas (si no las tiene, usa --panels).
+           -o, --output <f>     CBZ de salida (por defecto, <nombre>.koma.cbz; si ya era Koma, el mismo
+                                archivo con --force)
+           --max-height <px>    Alto máximo de un tramo (por defecto, 4 veces el ancho, hasta 8000)
+           --fit                Mover solo los cortes que parten una viñeta o un texto (y cortar los
+                                tramos que pasen del alto máximo), en vez de cortar la tira de nuevo
+           --cuts <lista>       Cortes exactos, en píxeles de la tira desde arriba (p. ej. 5200,10400)
+           --panels             Detectar antes las viñetas si la tira no tiene
+           --png                Tramos nuevos en PNG (por defecto, el formato de los originales)
+           --quality <1-100>    Calidad de los tramos nuevos en JPEG o WebP (por defecto, en JPEG, la
+                                del original, con sus mismas tablas: casi el mismo tamaño; en WebP, 90)
+           --dry-run            Solo decir qué haría, sin guardar
+           --force              Sobrescribir el CBZ de salida
            --json               Resultado en JSON
 
 mcp      Servidor MCP (por la entrada y salida estándar) para que una IA (Claude Desktop, Claude
@@ -104,7 +124,7 @@ import   Convierte imágenes de cómic o manga sin koma.json en un CBZ Koma.
 const argv = process.argv.slice(2);
 const flags = new Map<string, string | true>();
 const positional: string[] = [];
-const VALUED = new Set(['--pages', '--device', '--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue', '--preset', '--format', '--quality', '--max-height', '--max-width']);
+const VALUED = new Set(['--pages', '--device', '--lang', '-o', '--output', '--title', '--series', '--volume', '--chapter', '--episode', '--issue', '--preset', '--format', '--quality', '--max-height', '--max-width', '--cuts']);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (VALUED.has(a)) flags.set(a, argv[++i] ?? '');
@@ -116,7 +136,7 @@ const [cmd, target] = positional;
 if (cmd === 'mcp' && !flags.has('-h') && !flags.has('--help')) {
   const { serveMcp } = await import('./mcp.ts');
   await serveMcp();
-} else if (!target || flags.has('-h') || flags.has('--help') || !['info', 'import', 'ocr', 'depth'].includes(cmd)) {
+} else if (!target || flags.has('-h') || flags.has('--help') || !['info', 'import', 'ocr', 'depth', 'recut'].includes(cmd)) {
   console.log(HELP);
   process.exit(cmd && target ? 2 : flags.has('-h') || flags.has('--help') ? 0 : 2);
 }
@@ -126,6 +146,7 @@ try {
   else if (cmd === 'info') await info(target);
   else if (cmd === 'ocr') await doOcr(target);
   else if (cmd === 'depth') await doDepth(target);
+  else if (cmd === 'recut') await doRecut(target);
   else await doImport(target);
 } catch (e) {
   console.error(`Error: ${(e as Error).message}`);
@@ -396,6 +417,55 @@ async function doDepth(input: string) {
     }
     await saveWorkspace(ws, out);
     if (quiet) console.log(JSON.stringify({ output: out, pages: ws.manifest.pages.map((p, i) => ({ page: i + 1, id: p.id, depth: depthState(ws, i) })) }, null, 2));
+    else console.log(`Guardado: ${out}`);
+  } finally {
+    await ws.close();
+  }
+}
+
+// --- koma recut ---
+async function doRecut(input: string) {
+  const { autoCuts, defaultMaxHeight, fitCuts, planRecut, stripCuts } = await import('./recut.ts');
+  const { detectPanelsIn, openWorkspace, recutStrip, saveWorkspace, suggestedOutput } = await import('./workspace.ts');
+  const ws = await openWorkspace(resolve(input));
+  try {
+    const m = ws.manifest;
+    if (m.metadata?.layout !== 'scrolled') throw new Error('No es una tira vertical (layout "scrolled"). Impórtala con koma import --webtoon.');
+    const out = resolve(String(flag('-o', '--output') ?? suggestedOutput(ws)));
+    const dry = flags.has('--dry-run');
+    if (!dry && existsSync(out) && !flags.has('--force')) throw new Error(`Ya existe ${out}: usa --force para sobrescribirlo, o -o para otro nombre.`);
+    const quiet = flags.has('--json');
+    const log = (msg: string) => { if (!quiet) console.error(msg); };
+    if (!m.pages.some((p) => p.panels?.length)) {
+      if (!flags.has('--panels')) throw new Error('La tira no tiene viñetas: sin ellas no se sabe por dónde cortar. Usa --panels para detectarlas.');
+      const r = await detectPanelsIn(ws);
+      log(`Viñetas: ${r.panels}.`);
+    }
+    const mh = flag('--max-height');
+    const maxHeight = typeof mh === 'string' ? Number(mh) : defaultMaxHeight(m);
+    if (!(maxHeight >= 200)) throw new Error('--max-height: un alto en píxeles (200 o más).');
+    const list = flag('--cuts');
+    const cuts = typeof list === 'string'
+      ? list.split(',').map((v) => { const y = Number(v.trim()); if (!Number.isFinite(y) || y <= 0) throw new Error(`--cuts: «${v}» no es una altura válida.`); return { y }; })
+      : flags.has('--fit') ? fitCuts(m, stripCuts(m), { maxHeight }) : autoCuts(m, { maxHeight });
+    const q = flag('--quality');
+    const quality = typeof q === 'string' ? Number(q) : undefined;
+    if (quality !== undefined && !(quality >= 1 && quality <= 100)) throw new Error('--quality: de 1 a 100.');
+    if (dry) {
+      const plan = planRecut(m, cuts);
+      const made = plan.tramos.filter((t) => t.keep === undefined).length;
+      const res = { before: m.pages.length, after: plan.pages.length, made, kept: plan.pages.length - made, crossing: plan.crossing, unlinked: plan.unlinked, cuts: cuts.map((c) => c.y), heights: plan.pages.map((p) => p.height) };
+      if (quiet) console.log(JSON.stringify(res, null, 2));
+      else console.log(plan.unchanged ? 'Los cortes ya son esos: no cambiaría nada.' : `De ${res.before} tramos a ${res.after}: ${made} nuevos y ${res.kept} conservados; ${res.crossing} viñetas o textos cruzarían un corte.`);
+      return;
+    }
+    const t0 = Date.now();
+    const r = await recutStrip(ws, cuts, { format: flags.has('--png') ? 'png' : 'same', ...(quality !== undefined ? { quality } : {}), onTramo: (d, n) => { if (!quiet) process.stderr.write(`\rTramos nuevos: ${d} de ${n}`); } });
+    if (r.unchanged) { log('Los cortes ya son esos: no cambia nada.'); if (quiet) console.log(JSON.stringify({ output: null, ...r }, null, 2)); return; }
+    log(`\rDe ${r.before} tramos a ${r.after}: ${r.made} nuevos y ${r.kept} conservados tal cual, en ${((Date.now() - t0) / 1000).toFixed(1)} s.${r.crossing ? ` ${r.crossing} viñetas o textos cruzan un corte (desbordan, spec §6.5.1).` : ''}`);
+    log(`Imágenes nuevas: ${(r.madeBytes / 1e6).toFixed(1)} MB, en lugar de ${(r.replacedBytes / 1e6).toFixed(1)} MB.`);
+    await saveWorkspace(ws, out);
+    if (quiet) console.log(JSON.stringify({ output: out, ...r }, null, 2));
     else console.log(`Guardado: ${out}`);
   } finally {
     await ws.close();

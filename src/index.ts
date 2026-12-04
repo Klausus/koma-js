@@ -43,7 +43,9 @@ export { importEpub, isEpub } from './epub.ts';
 export type { PanelReaderOptions } from './panelreader.ts';
 export { PRESETS, PRESET_ALIASES, resolveTransform, resizeArea, targetSize, transformImages } from './transform.ts';
 export type { Encoder, ImageFormat, ImageTransform, Preset, TransformOptions, TransformResult, TransformStats } from './transform.ts';
-export { encodePng } from './png.ts';
+export { encodePng, isGray } from './png.ts';
+export { encodeJpeg, jpegInfo, jpegQualityTable } from './jpeg.ts';
+export type { JpegInfo, JpegOptions } from './jpeg.ts';
 export type { PdfImportOptions } from './pdfimport.ts';
 export { PdfDocument, PdfError } from './pdf.ts';
 export { parseXml, child, childrenOf, textOf, XmlError } from './xml.ts';
@@ -56,7 +58,7 @@ export { checkDepthOutput, DEFAULT_DEPTH, DEFAULT_MOTION, depthInputSize, depthK
 export { DEPTH_MODELS, depthModel } from './depth-models.ts';
 export type { DepthModel, DepthPrecision } from './depth-models.ts';
 export type { DepthInfer, DepthOptions, DepthTensor, MotionOptions, PageDepthInput } from './depth.ts';
-export { autoCuts, cutCrosses, fitCuts, inGap, planRecut, snapCut, stripBlocked, stripCuts, stripGaps, stripSpans } from './recut.ts';
+export { autoCuts, composeTramo, cutCrosses, defaultMaxHeight, fitCuts, inGap, planRecut, snapCut, stripBlocked, stripCuts, stripGaps, stripSpans } from './recut.ts';
 export type { CutOptions, RecutOptions, RecutPiece, RecutPlan, RecutTramo, Span, StripCut } from './recut.ts';
 // OCR (PP-OCRv5): partes universales. El motor para Node está en koma-js/node (ocrEngine).
 export { OCR_MODELS, ocrModelFor, parseCharDict } from './ocr/models.ts';

@@ -1,11 +1,14 @@
 // Volver a cortar una tira vertical (webtoon, spec §6.5): dónde están hoy los cortes entre tramos,
 // dónde se puede cortar sin partir una viñeta ni un texto, y el plan para pasar a otros cortes (qué
-// trozo de qué tramo va en cada tramo nuevo, y las viñetas y textos reubicados). Sin píxeles: quien lo
-// use compone las imágenes de los tramos que cambian (en el navegador, con un canvas).
+// trozo de qué tramo va en cada tramo nuevo, y las viñetas y textos reubicados). El plan va sin píxeles;
+// `composeTramo` compone la imagen de un tramo nuevo en JavaScript puro (Node, `koma recut`, el MCP), y
+// el editor lo hace con un canvas del navegador, más rápido.
 //
 // Todas las medidas van en unidades de la tira: píxeles del primer tramo, con los demás escalados a
 // su ancho (spec §6.5.1). Con todos los tramos del mismo ancho, son píxeles de las imágenes.
 import { extent, stripLayout, type StripLayout } from './geometry.ts';
+import type { Pixels } from './pixels.ts';
+import { resizeArea } from './transform.ts';
 import type { ContentsEntry, Manifest, Page, Panel, Shape, TextRegion } from './types.ts';
 
 /** Un corte entre dos tramos, a esa altura de la tira. `locked`: empieza un capítulo y no se mueve. */
@@ -159,6 +162,9 @@ export function fitCuts(m: Manifest, cuts: StripCut[], o: CutOptions = {}): Stri
   return out;
 }
 
+/** Alto máximo de tramo por defecto: cuatro veces el ancho, hasta 8.000 px, redondeado a cientos. */
+export const defaultMaxHeight = (m: Manifest) => Math.round(Math.min(8000, (m.pages[0]?.width ?? 2000) * 4) / 100) * 100;
+
 /** Cortes nuevos desde cero: solo los inicios de capítulo, y tramos de `maxHeight` como mucho. */
 export function autoCuts(m: Manifest, o: CutOptions = {}): StripCut[] {
   return fitCuts(m, stripCuts(m).filter((c) => c.locked), o);
@@ -310,4 +316,47 @@ export function planRecut(m: Manifest, cuts: StripCut[], o: RecutOptions = {}): 
   });
 
   return { unchanged, tramos, pages, ...(contents ? { contents } : {}), crossing, unlinked };
+}
+
+/** Amplía (o reduce un poco) con interpolación bilineal; para reducir de verdad, `resizeArea`. */
+function resizeBilinear(px: Pixels, w: number, h: number): Pixels {
+  const { width: W, height: H, data } = px;
+  const out = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.min(H - 1, Math.max(0, ((y + 0.5) * H) / h - 0.5)), y0 = Math.floor(fy), y1 = Math.min(H - 1, y0 + 1), ty = fy - y0;
+    for (let x = 0; x < w; x++) {
+      const fx = Math.min(W - 1, Math.max(0, ((x + 0.5) * W) / w - 0.5)), x0 = Math.floor(fx), x1 = Math.min(W - 1, x0 + 1), tx = fx - x0;
+      const a = (y0 * W + x0) * 4, b = (y0 * W + x1) * 4, c = (y1 * W + x0) * 4, d = (y1 * W + x1) * 4, o = (y * w + x) * 4;
+      for (let k = 0; k < 4; k++) {
+        out[o + k] = Math.round((data[a + k] * (1 - tx) + data[b + k] * tx) * (1 - ty) + (data[c + k] * (1 - tx) + data[d + k] * tx) * ty);
+      }
+    }
+  }
+  return { width: w, height: h, data: out };
+}
+
+/**
+ * Imagen de un tramo nuevo del plan (uno sin `keep`): sus trozos de los tramos originales, uno debajo
+ * de otro y escalados al ancho de la tira si algún original tenía otro ancho. `source` da los píxeles
+ * de cada tramo original (por índice). Fondo blanco opaco donde no llegue nada.
+ */
+export async function composeTramo(plan: RecutPlan, j: number, source: (k: number) => Pixels | Promise<Pixels>): Promise<Pixels> {
+  const { width: W, height: H } = plan.pages[j];
+  const data = new Uint8Array(W * H * 4).fill(255);
+  for (const p of plan.tramos[j].pieces) {
+    const src = await source(p.page);
+    const d0 = Math.max(0, Math.round(p.dy)), d1 = Math.min(H, Math.round(p.dy + p.dh)), rows = d1 - d0;
+    if (rows <= 0) continue;
+    if (src.width === W && Math.abs(p.sh - rows) < 1) {
+      // Mismo ancho y sin escalar: se copian las filas tal cual.
+      const s0 = Math.min(Math.max(0, Math.round(p.sy)), src.height - rows);
+      data.set(src.data.subarray(s0 * W * 4, (s0 + rows) * W * 4), d0 * W * 4);
+      continue;
+    }
+    const s0 = Math.max(0, Math.floor(p.sy)), s1 = Math.min(src.height, Math.ceil(p.sy + p.sh));
+    const crop: Pixels = { width: src.width, height: s1 - s0, data: src.data.subarray(s0 * src.width * 4, s1 * src.width * 4) };
+    const scaled = crop.width >= W && crop.height >= rows ? resizeArea(crop, W, rows) : resizeBilinear(crop, W, rows);
+    data.set(scaled.data, d0 * W * 4);
+  }
+  return { width: W, height: H, data };
 }

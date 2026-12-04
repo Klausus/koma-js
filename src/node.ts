@@ -14,6 +14,7 @@ import { writeCbz, type Sink, type WriteOptions } from './write.ts';
 import type { Manifest } from './types.ts';
 import { ZipReader } from './zip.ts';
 import jpeg from 'jpeg-js';
+import { encodeJpeg } from './jpeg.ts';
 import { imageInfo } from './imagesize.ts';
 import { decodePng, type Decoder } from './pixels.ts';
 import { importWebtoon, type WebtoonOptions } from './webtoon.ts';
@@ -428,23 +429,13 @@ export async function findWebpEncoder(): Promise<string | undefined> {
 }
 
 /**
- * Codificador para Node: JPEG con jpeg-js, PNG propio y WebP con un programa del sistema
+ * Codificador para Node: JPEG y PNG propios, y WebP con un programa del sistema
  * (a partir de un PNG temporal sin pérdida).
  */
 export const nodeEncoder: Encoder = async (px, format, quality, grayscale) => {
   if (format === 'png') return encodePng(px, grayscale);
-  if (format === 'jpeg') {
-    let data = px.data;
-    if (grayscale) {
-      data = new Uint8Array(px.data.length);
-      for (let i = 0; i < px.data.length; i += 4) {
-        const y = Math.round(0.299 * px.data[i] + 0.587 * px.data[i + 1] + 0.114 * px.data[i + 2]);
-        data[i] = data[i + 1] = data[i + 2] = y;
-        data[i + 3] = 255;
-      }
-    }
-    return new Uint8Array(jpeg.encode({ data, width: px.width, height: px.height }, quality).data);
-  }
+  // JPEG propio: 4:2:0 y Huffman optimizado (jpeg-js, sin submuestreo, ocupa un 20 % más).
+  if (format === 'jpeg') return encodeJpeg(px, { quality, gray: grayscale });
   if (!(await findWebpEncoder())) return undefined;
   const dir = await mkdtemp(join(tmpdir(), 'koma-webp-'));
   try {
@@ -516,3 +507,8 @@ export { ensureOcrModel, komaCacheDir, loadLexicon, ocrEngine } from './ocr-node
 export type { OcrEngine } from './ocr-node.ts';
 export { depthEngine, detectNodeDepthDevice, ensureDepthModel } from './depth-node.ts';
 export type { DepthEngine } from './depth-node.ts';
+export {
+  addTranslation, clearDepth, computeDepth, depthState, detectPanelsIn, detectTextsIn, ocrTexts, openWorkspace, pagePixels, recutStrip,
+  reviewTranslation, saveWorkspace, transcription,
+} from './workspace.ts';
+export type { OcrResult, RecutStripResult, Workspace } from './workspace.ts';

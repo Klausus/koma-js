@@ -31,9 +31,10 @@ export function pngFile(width: number, height: number, colorType: number, bitDep
 /**
  * Codifica píxeles RGBA como PNG de 8 bits: gris (si `gray`) o RGB. El alfa se compone sobre blanco
  * (las páginas de cómic no lo necesitan). Cada fila usa el filtro que menos ocupa (heurística
- * estándar: la menor suma de valores absolutos).
+ * estándar: la menor suma de valores absolutos). `level`, la compresión de zlib (1–9): con 9, un 3 %
+ * menos que con 6 (el de por defecto) y unas cuatro veces más lento.
  */
-export function encodePng(px: Pixels, gray = false): Uint8Array {
+export function encodePng(px: Pixels, gray = false, level: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 = 6): Uint8Array {
   const { width, height, data } = px;
   const ch = gray ? 1 : 3;
   const rowLen = width * ch;
@@ -78,5 +79,12 @@ export function encodePng(px: Pixels, gray = false): Uint8Array {
     }
     out.set(cand, 1);
   }
-  return pngFile(width, height, gray ? 0 : 2, 8, zlibSync(raw, { level: 6 }));
+  return pngFile(width, height, gray ? 0 : 2, 8, zlibSync(raw, { level }));
+}
+
+/** ¿Es la imagen gris (R = G = B en todos los píxeles)? Así se puede guardar como PNG en escala de grises. */
+export function isGray(px: Pixels): boolean {
+  const d = px.data;
+  for (let i = 0; i < d.length; i += 4) if (d[i] !== d[i + 1] || d[i] !== d[i + 2]) return false;
+  return true;
 }

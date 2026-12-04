@@ -8,10 +8,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openCbz, validatePackage } from 'koma-validate';
 import { renderOverlay } from '../src/overlay.ts';
-import { addTranslation, detectTextsIn, ocrTexts, openWorkspace, pagePixels, saveWorkspace, transcription } from '../src/workspace.ts';
+import { addTranslation, detectTextsIn, ocrTexts, openWorkspace, pagePixels, recutStrip, saveWorkspace, transcription } from '../src/workspace.ts';
+import { fitCuts, stripCuts } from '../src/recut.ts';
 import type { OcrEngine } from '../src/ocr-node.ts';
 
 const EXAMPLE = new URL('../vendor/koma/examples/peppercarrot-ep01/', import.meta.url).pathname;
+const WEBTOON = new URL('../vendor/koma/examples/peppercarrot-ep01-webtoon/', import.meta.url).pathname;
 const tmp = () => mkdtempSync(join(tmpdir(), 'koma-ws-'));
 
 test('abre un cómic Koma con sus traducciones, lo edita y lo guarda válido', async () => {
@@ -82,6 +84,44 @@ test('dibujo de lo marcado: reduce, recorta y pinta encima', async () => {
   } finally { await ws.close(); }
 });
 
+test('volver a cortar la tira: conserva tal cual los tramos que no cambian y el resto sigue válido', async () => {
+  const ws = await openWorkspace(WEBTOON);
+  try {
+    const m = ws.manifest;
+    const ids = m.pages.flatMap((p) => [...(p.panels ?? []), ...(p.texts ?? [])].map((x) => x.id)).sort();
+    const texts = structuredClone(ws.translations);
+    const originals = await Promise.all(m.pages.map(async (p) => (await ws.files.find((f) => f.name === p.image)!.read()).length));
+    const origQuality = (await import('../src/index.ts')).jpegInfo(await ws.files.find((f) => f.name === m.pages.at(-1)!.image)!.read())!.quality;
+    // Solo se mueve el corte que parte la viñeta que desborda (entre los tramos 7 y 8).
+    const r = await recutStrip(ws, fitCuts(m, stripCuts(m)));
+    assert.equal(r.unchanged, false);
+    assert.ok(r.made >= 1 && r.made <= 3, `tramos nuevos: ${r.made}`);
+    assert.equal(r.kept, r.after - r.made);
+    assert.equal(r.crossing, 0);
+    assert.deepEqual(ws.manifest.pages.flatMap((p) => [...(p.panels ?? []), ...(p.texts ?? [])].map((x) => x.id)).sort(), ids);
+    assert.deepEqual(ws.translations, texts);
+    // Los primeros tramos no cambian: misma imagen, byte a byte (con el nombre de siempre).
+    const first = await ws.files.find((f) => f.name === ws.manifest.pages[0].image)!.read();
+    assert.equal(first.length, originals[0]);
+    // Los tramos nuevos, en JPEG con las mismas tablas que los originales.
+    const { jpegInfo } = await import('../src/index.ts');
+    const fresh = ws.manifest.pages.at(-1)!;
+    const info = jpegInfo(await ws.files.find((f) => f.name === fresh.image)!.read())!;
+    assert.match(fresh.image, /\.jpg$/);
+    assert.equal(info.quality, origQuality);
+    const px = await pagePixels(ws, ws.manifest.pages.length - 1);
+    assert.equal(px.height, ws.manifest.pages.at(-1)!.height);
+    const dir = tmp();
+    try {
+      await saveWorkspace(ws, join(dir, 'out.cbz'));
+      const v = validatePackage(openCbz(join(dir, 'out.cbz')));
+      assert.deepEqual(v.issues.filter((i) => i.level === 'error'), []);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+    // Otra vez con los mismos cortes: ya no cambia nada.
+    assert.equal((await recutStrip(ws, stripCuts(ws.manifest))).unchanged, true);
+  } finally { await ws.close(); }
+});
+
 test('servidor MCP: herramientas, abrir, ver una página y errores claros', async () => {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
@@ -89,7 +129,7 @@ test('servidor MCP: herramientas, abrir, ver una página y errores claros', asyn
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [new URL('../src/cli.ts', import.meta.url).pathname, 'mcp'] }));
   try {
     const { tools } = await client.listTools();
-    for (const t of ['abrir_comic', 'ver_pagina', 'detectar_vinetas', 'fijar_vinetas', 'detectar_textos', 'fijar_textos', 'leer_ocr', 'escribir_textos', 'validar', 'guardar']) assert.ok(tools.some((x) => x.name === t), t);
+    for (const t of ['abrir_comic', 'ver_pagina', 'detectar_vinetas', 'fijar_vinetas', 'detectar_textos', 'fijar_textos', 'leer_ocr', 'escribir_textos', 'ver_tira', 'cortar_tira', 'validar', 'guardar']) assert.ok(tools.some((x) => x.name === t), t);
     // Sin tuplas en los esquemas («items» con una lista): Codex descarta las herramientas que las tienen.
     for (const t of tools) assert.ok(!JSON.stringify(t.inputSchema).includes('"items":['), `${t.name}: esquema con tupla`);
     const text = (r: unknown) => ((r as { content: { type: string; text?: string }[] }).content).find((c) => c.type === "text")!.text!;
@@ -107,6 +147,17 @@ test('servidor MCP: herramientas, abrir, ver una página y errores claros', asyn
     assert.equal(fixed.vinetas.length, 2);
     const v = JSON.parse(text(await client.callTool({ name: 'validar', arguments: { comic: opened.comic } })));
     assert.equal(v.valido, true);
+    // Tira vertical: ver los cortes y simular volver a cortarla.
+    const strip = JSON.parse(text(await client.callTool({ name: 'abrir_comic', arguments: { ruta: WEBTOON } })));
+    const seen = JSON.parse(text(await client.callTool({ name: 'ver_tira', arguments: { comic: strip.comic } })));
+    assert.equal(seen.tramos.length, 8);
+    assert.equal(seen.cortes_que_parten, 1);
+    const sim = JSON.parse(text(await client.callTool({ name: 'cortar_tira', arguments: { comic: strip.comic, modo: 'ajustar', simular: true } })));
+    assert.equal(sim.simulado, true);
+    assert.equal(sim.desbordan, 0);
+    assert.deepEqual(sim.parten, []);
+    const flat = await client.callTool({ name: 'cortar_tira', arguments: { comic: opened.comic, modo: 'automatico' } });
+    assert.equal(flat.isError, true);
   } finally { await client.close(); }
 });
 
