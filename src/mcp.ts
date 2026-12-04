@@ -132,7 +132,9 @@ export async function serveMcp() {
   const Shape = z.union([
     z.object({ type: z.literal('rect'), x: z.number(), y: z.number(), w: z.number(), h: z.number() }),
     z.object({ type: z.literal('ellipse'), cx: z.number(), cy: z.number(), rx: z.number(), ry: z.number() }),
-    z.object({ type: z.literal('polygon'), points: z.array(z.tuple([z.number(), z.number()])).min(3) }),
+    // Cada punto, [x, y], como lista de dos números y no como tupla: el esquema de las tuplas («items» con
+    // una lista) hace que algunos clientes (Codex) descarten la herramienta entera.
+    z.object({ type: z.literal('polygon'), points: z.array(z.array(z.number()).length(2).transform((p) => p as [number, number])).min(3) }),
   ]).describe('Forma en proporción de la página (0–1)');
   const comic = z.string().describe('Id del cómic abierto (lo da abrir_comic)');
   const pages = z.array(z.number().int()).optional().describe('Páginas (desde 1); si se omite, todas');

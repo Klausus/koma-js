@@ -90,6 +90,8 @@ test('servidor MCP: herramientas, abrir, ver una página y errores claros', asyn
   try {
     const { tools } = await client.listTools();
     for (const t of ['abrir_comic', 'ver_pagina', 'detectar_vinetas', 'fijar_vinetas', 'detectar_textos', 'fijar_textos', 'leer_ocr', 'escribir_textos', 'validar', 'guardar']) assert.ok(tools.some((x) => x.name === t), t);
+    // Sin tuplas en los esquemas («items» con una lista): Codex descarta las herramientas que las tienen.
+    for (const t of tools) assert.ok(!JSON.stringify(t.inputSchema).includes('"items":['), `${t.name}: esquema con tupla`);
     const text = (r: unknown) => ((r as { content: { type: string; text?: string }[] }).content).find((c) => c.type === "text")!.text!;
     const opened = JSON.parse(text(await client.callTool({ name: 'abrir_comic', arguments: { ruta: EXAMPLE } })));
     assert.equal(opened.paginas, 3);
