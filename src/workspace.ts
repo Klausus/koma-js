@@ -247,8 +247,9 @@ export async function detectPanelsIn(ws: Workspace, pages = ws.manifest.pages.ma
  * `ocr`, además, las regiones nuevas dudosas se comprueban leyéndolas. Sin `det`, solo los bocadillos
  * claros con contorno (detector clásico).
  */
-export async function detectTextsIn(ws: Workspace, pages = ws.manifest.pages.map((_, i) => i), onPage?: (i: number) => void, opts: { det?: Pick<TextDetEngine, 'run'>; ocr?: Pick<OcrEngine, 'read'> } = {}) {
-  let letterHeight: number | undefined, added = 0;
+export async function detectTextsIn(ws: Workspace, pages = ws.manifest.pages.map((_, i) => i), onPage?: (i: number) => void, opts: { det?: Pick<TextDetEngine, 'run'>; ocr?: Pick<OcrEngine, 'read'>; letterHeight?: number } = {}) {
+  // La altura de letra del rotulado pasa de una página a la siguiente (y de una llamada a otra, si se da).
+  let letterHeight = opts.letterHeight, added = 0;
   for (const i of pages) {
     const px = await pagePixels(ws, i);
     const r = analyseBubbles(px, letterHeight ? { letterHeight } : {});
@@ -259,7 +260,7 @@ export async function detectTextsIn(ws: Workspace, pages = ws.manifest.pages.map
     added += addBubbles(ws, i, found);
     onPage?.(i);
   }
-  return { pages: pages.length, added };
+  return { pages: pages.length, added, letterHeight };
 }
 
 function addBubbles(ws: Workspace, page: number, found: DetectedBubble[]) {

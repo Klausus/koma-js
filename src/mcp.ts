@@ -30,6 +30,7 @@ const INSTRUCTIONS = `Herramientas para preparar cómics, mangas y webtoons en f
 
 Flujo habitual:
 1. abrir_comic con la ruta del archivo (CBZ, carpeta de imágenes, CBR, PDF, EPUB…).
+   Para hacer de una vez lo automático (viñetas, textos, OCR y, si se pide, profundidad): preparar_paginas, repitiéndola hasta que diga terminado; después revisa y corrige como en los pasos siguientes.
 2. detectar_vinetas en todo el cómic; después, ver_pagina con marcas «vinetas» y corregir con fijar_vinetas lo que no cuadre (viñetas partidas, unidas, que faltan, orden de lectura).
 3. detectar_textos (por defecto con el modelo de detección de texto, que encuentra también cartelas oscuras, texto suelto y onomatopeyas; dónde se ejecuta, con ver_motores); ver_pagina con marcas «textos» y corregir con fijar_textos (bocadillos que faltan, que sobran —sobre todo caras y dibujo marcados como bocadillo— o mal ajustados; cartelas, carteles y onomatopeyas también son textos, incluidas las pequeñas). Un bocadillo, una región: si la detección une dos bocadillos pegados (o un globo doble), sepáralos.
    En una tira vertical (webtoon), con las viñetas y los textos ya revisados: ver_tira y, si algún corte entre tramos parte una viñeta o un texto, o hay tramos demasiado altos, cortar_tira (antes de calcular la profundidad). Las páginas se renumeran: vuelve a mirarlas con ver_pagina.
@@ -272,6 +273,135 @@ export async function serveMcp() {
       motor: det ? { metodo: 'modelo', dispositivo: det.backend === 'gpu' ? 'GPU' : 'CPU', por_que: det.why, comprobadas_con_ocr: !!ocr } : { metodo: 'clasico' },
       ...(aviso || depthNotes.length ? { avisos: [...(aviso ? [aviso] : []), ...depthNotes.splice(0)] } : {}),
       por_pagina: ws.manifest.pages.map((p, i) => ({ pagina: i + 1, textos: p.texts?.length ?? 0 })),
+    });
+  }));
+
+  // --- Preparar las páginas automáticamente ------------------------------------------------------
+  /** Milisegundos por página normal de cada tarea (en Node), por defecto y lo medido en este equipo. */
+  const PREP_MS: Record<string, number> = { vinetas: 150, 'textos-gpu': 400, 'textos-cpu': 450, ocr: 1200, 'profundidad-gpu': 600, 'profundidad-cpu': 1000 };
+  const prepFile = async () => join((await import('./ocr-node.ts')).komaCacheDir(), 'preparar.json');
+  const prepMeasured = async (): Promise<Record<string, number>> => { try { return JSON.parse(await (await import('node:fs/promises')).readFile(await prepFile(), 'utf8')); } catch { return {}; } };
+  async function prepRecord(key: string, ms: number, units: number) {
+    if (!units || ms <= 0) return;
+    const m = await prepMeasured(), per = ms / units;
+    m[key] = Math.round(m[key] === undefined ? per : m[key] * 0.5 + per * 0.5);
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(join(await prepFile(), '..'), { recursive: true });
+    await fs.writeFile(await prepFile(), JSON.stringify(m, null, 1));
+  }
+  /** Una página de cómic cuenta 1; un tramo alto de webtoon, varias (alto / ancho / 1,45). */
+  const units = (ws: Workspace, list: number[]) => list.reduce((n, i) => n + Math.max(1, ws.manifest.pages[i].height / ws.manifest.pages[i].width / 1.45), 0);
+  type Task = 'vinetas' | 'textos' | 'ocr' | 'profundidad';
+  /** Regiones ya leídas con OCR en este cómic, aunque no saliera nada (dibujo marcado como bocadillo): no se repiten. */
+  const ocrTried = new WeakMap<Workspace, Set<string>>();
+  const TASKS: Task[] = ['vinetas', 'textos', 'ocr', 'profundidad'];
+  /** Páginas en que queda por hacer cada tarea (lo ya hecho se salta). */
+  function pendingFor(ws: Workspace, t: Task, list: number[], lang?: string): number[] {
+    const pg = ws.manifest.pages;
+    if (t === 'vinetas') return ws.manifest.metadata?.layout === 'scrolled' ? (list.some((i) => !pg[i].panels?.length) ? list : []) : list.filter((i) => !pg[i].panels?.length);
+    if (t === 'textos') return list.filter((i) => !pg[i].texts?.length);
+    if (t === 'ocr') {
+      const ref = ws.manifest.translations?.find((r) => r.lettering === 'image' && (!lang || r.lang === canonicalLang(lang)));
+      const has = (id: string) => !!(ref && ws.translations[ref.id]?.texts[id]);
+      const tried = ocrTried.get(ws);
+      return list.filter((i) => (pg[i].texts ?? []).some((x) => !has(x.id) && !tried?.has(x.id)));
+    }
+    return list.filter((i) => depthState(ws, i) !== 'ok');
+  }
+
+  server.registerTool('preparar_paginas', {
+    title: 'Preparar las páginas automáticamente',
+    description: 'Hace de una vez el primer trabajo automático en todo el cómic (o en las páginas indicadas): viñetas, textos (con el modelo de detección), OCR y profundidad, en ese orden y saltándose lo ya hecho. Trabaja como mucho max_segundos por llamada y dice lo que queda: vuelve a llamarla igual hasta que diga terminado. Con solo_estimar, dice cuánto tardaría sin hacer nada. Después revisa página a página con ver_pagina y corrige: lo automático se equivoca.',
+    inputSchema: {
+      comic, paginas: pages,
+      tareas: z.array(z.enum(['vinetas', 'textos', 'ocr', 'profundidad'])).optional().describe('Qué hacer; por defecto viñetas, textos y ocr (la profundidad va mejor con las viñetas y los textos ya revisados)'),
+      idioma: z.string().optional().describe('Idioma del texto de las imágenes (BCP 47), para el OCR; si el cómic ya tiene transcripción, el suyo'),
+      dispositivo: z.enum(['auto', 'gpu', 'cpu']).optional().describe('Dónde detectar el texto (por defecto, lo más rápido en este equipo)'),
+      max_segundos: z.number().int().min(10).max(1800).optional().describe('Tiempo máximo de esta llamada (por defecto 50)'),
+      solo_estimar: z.boolean().optional().describe('Solo decir cuánto tardaría cada tarea, sin hacer nada'),
+    },
+  }, tool(async ({ comic: c, paginas, tareas, idioma, dispositivo, max_segundos, solo_estimar }: { comic: string; paginas?: number[]; tareas?: Task[]; idioma?: string; dispositivo?: 'auto' | 'gpu' | 'cpu'; max_segundos?: number; solo_estimar?: boolean }) => {
+    const ws = getComic(c);
+    const list = pagesArg(ws, paginas);
+    const want = TASKS.filter((t) => (tareas ?? ['vinetas', 'textos', 'ocr']).includes(t));
+    const lang = ws.manifest.translations?.find((r) => r.lettering === 'image')?.lang ?? idioma;
+    const avisos: string[] = [];
+    if (want.includes('ocr') && !lang) { avisos.push('Sin idioma del texto de las imágenes: el OCR no se hace (indícalo en idioma).'); want.splice(want.indexOf('ocr'), 1); }
+    const measured = await prepMeasured();
+    const speed = await (await import('./textdet-node.ts')).textDetSpeed().catch(() => undefined);
+    const detKey = speed?.gpu !== undefined && speed.gpu < speed.cpu ? 'textos-gpu' : 'textos-cpu';
+    const keyOf = (t: Task, depthBackend?: string) => (t === 'textos' ? detKey : t === 'profundidad' ? (depthBackend && depthBackend !== 'cpu' ? 'profundidad-gpu' : 'profundidad-cpu') : t);
+    const estimate = (t: Task, todo: number[]) => Math.round((units(ws, todo) * (measured[keyOf(t)] ?? PREP_MS[keyOf(t)])) / 1000);
+    // El OCR se hace sobre los textos que haya: si también se detectan, cuenta las páginas sin textos.
+    const plan = want.map((t) => {
+      const todo = t === 'ocr' && want.includes('textos') ? [...new Set([...pendingFor(ws, 'ocr', list, lang), ...pendingFor(ws, 'textos', list)])] : pendingFor(ws, t, list, lang);
+      return { tarea: t, paginas: todo.length, segundos_aprox: estimate(t, todo) };
+    });
+    if (solo_estimar) return ok({ tareas: plan, total_segundos_aprox: plan.reduce((n, p) => n + p.segundos_aprox, 0), medido_en_este_equipo: Object.keys(measured).length > 0, ...(avisos.length ? { avisos } : {}) });
+
+    const deadline = Date.now() + (max_segundos ?? 50) * 1000;
+    const hecho: Record<string, unknown>[] = [];
+    let stopped = false;
+    for (const t of want) {
+      const todo = pendingFor(ws, t, list, lang);
+      if (!todo.length) continue;
+      if (Date.now() >= deadline) { stopped = true; break; }
+      const t0 = Date.now(), done: number[] = [];
+      let result = 0, motor: string | undefined;
+      if (t === 'vinetas') {
+        if (ws.manifest.metadata?.layout === 'scrolled') { result = (await detectPanelsIn(ws)).panels; done.push(...todo); }
+        else for (const i of todo) { if (done.length && Date.now() >= deadline) { stopped = true; break; } result += (await detectPanelsIn(ws, [i])).panels; done.push(i); }
+      } else if (t === 'textos') {
+        let det: import('./textdet-node.ts').TextDetEngine | undefined;
+        try { det = await textDet(dispositivo ?? 'auto'); motor = det.backend === 'gpu' ? 'GPU' : 'CPU'; } catch (e) { avisos.push(`Sin el modelo de detección de texto (${(e as Error).message}): solo bocadillos claros.`); }
+        const ocr = det && lang ? await ocrFor(lang).catch(() => undefined) : undefined;
+        let lh: number | undefined;
+        for (const i of todo) {
+          // Cada tarea que empieza hace al menos una página: si no, cargar un motor lento se comería la tanda.
+          if (done.length && Date.now() >= deadline) { stopped = true; break; }
+          const r = await detectTextsIn(ws, [i], undefined, { ...(det ? { det, ...(ocr ? { ocr } : {}) } : {}), ...(lh ? { letterHeight: lh } : {}) });
+          lh = r.letterHeight; result += r.added; done.push(i);
+        }
+      } else if (t === 'ocr') {
+        const engine = await ocrFor(lang!);
+        const { loadLexicon } = await import('./ocr-node.ts');
+        const lexicon = await loadLexicon(lang!)?.catch(() => undefined);
+        for (const i of todo) {
+          // Cada tarea que empieza hace al menos una página: si no, cargar un motor lento se comería la tanda.
+          if (done.length && Date.now() >= deadline) { stopped = true; break; }
+          const res = await ocrTexts(ws, engine, { pages: [i], ...(lexicon ? { lexicon } : {}) });
+          const tried = ocrTried.get(ws) ?? new Set<string>();
+          for (const r of res) tried.add(r.id);
+          ocrTried.set(ws, tried);
+          result += res.filter((r) => r.text).length; done.push(i);
+        }
+      } else {
+        if (!depthEngineP) {
+          const { depthEngine } = await import('./depth-node.ts');
+          depthEngineP = depthEngine({ onFallback: (m) => depthNotes.push(m) });
+          depthEngineP.catch(() => { depthEngineP = undefined; });
+        }
+        const engine = await depthEngineP;
+        motor = engine.backend === 'cpu' ? 'CPU' : 'GPU';
+        for (const i of todo) {
+          // Cada tarea que empieza hace al menos una página: si no, cargar un motor lento se comería la tanda.
+          if (done.length && Date.now() >= deadline) { stopped = true; break; }
+          result += (await computeDepth(ws, engine, { pages: [i] })).length; done.push(i);
+        }
+      }
+      const ms = Date.now() - t0;
+      await prepRecord(keyOf(t, motor === 'GPU' ? 'gpu' : 'cpu'), ms, units(ws, done)).catch(() => {});
+      const label = { vinetas: 'viñetas', textos: 'regiones de texto nuevas', ocr: 'textos leídos', profundidad: 'mapas de profundidad' }[t];
+      hecho.push({ tarea: t, paginas: done.length, [label]: result, segundos: Math.round(ms / 100) / 10, ...(motor ? { dispositivo: motor } : {}) });
+      if (stopped) break;
+    }
+    const quedan = want.map((t) => ({ tarea: t, paginas: pendingFor(ws, t, list, lang).length })).filter((q) => q.paginas);
+    const terminado = !quedan.length;
+    return ok({
+      hecho, terminado,
+      ...(terminado ? {} : { quedan, segundos_restantes_aprox: quedan.reduce((n, q) => n + estimate(q.tarea, pendingFor(ws, q.tarea, list, lang)), 0) }),
+      ...(avisos.length || depthNotes.length ? { avisos: [...avisos, ...depthNotes.splice(0)] } : {}),
+      siguiente: terminado ? 'Revisa página a página con ver_pagina y corrige lo que haga falta (fijar_vinetas, fijar_textos, escribir_textos).' : 'Vuelve a llamar a preparar_paginas igual para seguir donde se quedó.',
     });
   }));
 

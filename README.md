@@ -334,6 +334,7 @@ Calcula, en tu equipo, los mapas de profundidad del efecto de paralaje (extensi�
 | `ver_pagina` | La página o una zona con las viñetas (rojo) y los textos (azul) dibujados y numerados en orden de lectura, y la lista de sus ids, formas y textos |
 | `detectar_vinetas`, `fijar_vinetas` | Detectarlas (en una tira vertical, la tira entera) y corregirlas en una página |
 | `detectar_textos`, `fijar_textos` | Detectar el texto (con el modelo, por defecto: también cartelas oscuras, texto suelto y onomatopeyas; o el detector clásico; en la GPU o la CPU) y corregirlo (añadir lo que falta, quitar lo que sobra, ajustar formas y tipos) |
+| `preparar_paginas` | Lo automático de una vez (viñetas, textos, OCR y profundidad), por tandas de tiempo máximo que siguen donde se quedó, y antes, si se pide, cuánto tardaría; después se revisa |
 | `ver_motores` | Dónde se ejecuta cada cosa en este equipo (detección de texto, OCR, profundidad) y lo medido para elegir en automático; también volver a medir |
 | `leer_ocr`, `ver_textos`, `escribir_textos` | OCR con la seguridad de cada texto (en español, revisado con diccionario); revisar y escribir la transcripción o una traducción |
 | `revisar_textos` | Revisión con diccionario (español) de la transcripción o de una traducción: correcciones claras y palabras desconocidas; con `aplicar`, las escribe |
