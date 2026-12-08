@@ -192,3 +192,15 @@ test('texto claro sobre fondo oscuro: se invierte y salen sus líneas', async ()
   // Un bocadillo normal (tinta sobre papel) no se toca.
   assert.equal(lightOnDark(new Uint8Array(400).map((_, i) => (i % 10 < 2 ? 0 : 255)), new Uint8Array(400).fill(1)), false);
 });
+
+test('letras en diagonal: se ve hacia dónde van (para enderezarlas); en horizontal, no se toca', async () => {
+  const { textAngle } = await import('../src/ocr/region.ts');
+  const blob = (x: number, y: number) => ({ x0: x, y0: y, x1: x + 10, y1: y + 14 });
+  const line = (blobs: ReturnType<typeof blob>[]) => ({ x0: 0, y0: 0, x1: 0, y1: 0, blobs });
+  // Cinco letras en diagonal, cada una en su «línea» (como las corta la búsqueda de líneas).
+  const diag = [0, 1, 2, 3, 4].map((k) => line([blob(20 + k * 22, 20 + k * 22)]));
+  const a = textAngle(diag)!;
+  assert.ok(Math.abs(a - Math.PI / 4) < 0.05, String(a));
+  assert.equal(textAngle([line([0, 1, 2, 3, 4].map((k) => blob(20 + k * 22, 30)))]), undefined);
+  assert.equal(textAngle([line([blob(0, 0), blob(5, 40)])]), undefined, 'pocas letras');
+});

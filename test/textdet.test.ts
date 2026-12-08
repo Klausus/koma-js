@@ -72,3 +72,25 @@ test('las regiones nuevas dudosas se comprueban (y se quitan si no se leen); las
   assert.equal(out.length, 1);
   assert.ok(await benchmarkTextDet(run, 1) >= 0);
 });
+
+test('bocadillos pegados: un trazo oscuro entre dos líneas no deja juntarlas, y un bocadillo con dos bloques a los lados se parte', () => {
+  // Página blanca de 1000 × 1000 con una raya vertical negra en x = 500 (el contorno entre dos bocadillos).
+  const W = 1000, H = 1000, data = new Uint8Array(W * H * 4).fill(255);
+  for (let y = 0; y < H; y++) for (let x = 498; x < 503; x++) data.set([0, 0, 0], (y * W + x) * 4);
+  const px = { width: W, height: H, data };
+  const left: TextBox = { x: 0.3, y: 0.4, w: 0.18, h: 0.03, score: 0.99 }, right: TextBox = { x: 0.51, y: 0.4, w: 0.18, h: 0.03, score: 0.99 };
+  assert.equal(groupTextLines([left, right], W, H).length, 1, 'sin píxeles, se juntan (misma fila)');
+  assert.equal(groupTextLines([left, right], W, H, px).length, 2, 'con la raya entre ellas, no');
+  // Un bocadillo (elipse) que abarca los dos textos: se parte por la raya.
+  const bubble: DetectedBubble = { kind: 'speech', shape: { type: 'ellipse', cx: 0.5, cy: 0.415, rx: 0.25, ry: 0.06 } };
+  const parts = combineTextDetections([bubble], [left, right], groupTextLines([left, right], W, H, px), { width: W, height: H, px });
+  assert.equal(parts.length, 2);
+  assert.ok(parts.every((p) => p.shape.type === 'polygon'));
+  // Sin raya pero con un hueco vacío ancho entre dos bloques a la misma altura: también se parte.
+  const blank = { width: W, height: H, data: new Uint8Array(W * H * 4).fill(255) };
+  const far: TextBox = { x: 0.62, y: 0.4, w: 0.12, h: 0.03, score: 0.99 };
+  assert.equal(combineTextDetections([bubble], [left, far], [], { width: W, height: H, px: blank }).length, 2);
+  // Dos líneas una encima de otra con mucho hueco en el mismo bocadillo: no se parte.
+  const top: TextBox = { x: 0.4, y: 0.37, w: 0.2, h: 0.02, score: 0.99 }, bottom: TextBox = { x: 0.4, y: 0.44, w: 0.2, h: 0.02, score: 0.99 };
+  assert.equal(combineTextDetections([bubble], [top, bottom], [], { width: W, height: H, px: blank }).length, 1);
+});

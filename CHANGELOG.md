@@ -6,6 +6,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
 ### Corregido
 
+- Detección de texto: dos bocadillos pegados ya no salen como una región. Con los píxeles de la página, `groupTextLines` no junta dos líneas separadas por un trazo oscuro, y `combineTextDetections` parte un bocadillo con dos grupos de líneas así, o con dos bloques uno al lado del otro y un hueco ancho entre ellos. En 25 páginas, de 7 a 2 regiones que juntaban textos, y el OCR de principio a fin del 12,9 % al 12,4 % de error.
+- OCR: las letras en diagonal o en vertical se enderezan si en horizontal no se lee nada; un número corto leído con mucha seguridad («04») ya no se descarta.
 - OCR (`readRegion`): las líneas se ordenan por filas y, en cada fila, de izquierda a derecha. Una línea partida por un hueco ancho (unos puntos suspensivos entre dos palabras) se leía al revés si el trozo derecho empezaba un píxel más arriba («MIRAD... MIERDA...»).
 - OCR: el texto claro sobre fondo oscuro (cartelas negras, pensamientos, onomatopeyas sobre una mancha) se invierte antes de buscar las líneas; antes no salía ninguna. Y si una región ajustada al texto no da nada (las letras tocan su borde y se tomaban por el contorno del bocadillo), se relee con un margen. En 298 textos de muestra, con la región de referencia, el error por letra baja del 72 % al 24 % en los de menos de 60 px de alto y del 13 % al 6 % en los de 60–120 px.
 - `writeCbz` escribe el ZIP por su cuenta: la compresión en streaming de fflate 0.8.3 (`Zip` + `ZipDeflate`, nivel ≥ 6) corrompía algunos ficheros (lo detectó una fuente tipográfica real). Cada entrada comprimida se verifica antes de escribirla; tamaños y CRC van en la cabecera local (sin descriptores de datos) y se admite ZIP64.

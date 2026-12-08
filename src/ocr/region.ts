@@ -229,8 +229,63 @@ async function readShape(page: Rgba, shape: Shape, read: LineReader, lang?: stri
   const box = shapeBox(shape, page.width, page.height);
   if (box.w < 4 || box.h < 4) return { text: '', confidence: 0 };
   const region = prepareRegion(cropOf(page, box), box, shape, page.width, page.height);
-  const spanish = usesInvertedMarks(lang);
   const lines = textLines(region.gray, region.mask);
+  const flat = await readLines(region, lines, read, lang);
+  if (flat.text) return flat;
+  // Letras en diagonal o en vertical (onomatopeyas): cada una sale como una «línea» suelta y el modelo,
+  // que lee en horizontal, no las entiende. Se mira hacia dónde van y se endereza la región (también
+  // girada media vuelta, por si iba hacia arriba), solo si en horizontal no se lee nada, y se acepta
+  // solo una lectura clara (tres letras o más, con seguridad): girar el dibujo también «lee» cosas.
+  const angle = textAngle(lines);
+  if (angle === undefined) return flat;
+  let best = flat;
+  for (const turn of [-angle, Math.PI - angle]) {
+    const r = rotateRegion(region, turn);
+    const res = await readLines(r, textLines(r.gray, r.mask), read, lang);
+    if ((res.text.match(/\p{L}/gu) ?? []).length >= 3 && res.confidence >= 0.7 && res.confidence > best.confidence) best = res;
+  }
+  return best;
+}
+
+/**
+ * Hacia dónde van las letras: el eje principal de sus centros, si forman una fila clara (alargada) y
+ * no horizontal. En radianes, o undefined si van en horizontal o no hay bastantes.
+ */
+export function textAngle(lines: ReturnType<typeof textLines>): number | undefined {
+  const pts = lines.flatMap((l) => l.blobs.map((b) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2] as const));
+  if (pts.length < 3) return undefined;
+  const mx = pts.reduce((s, p) => s + p[0], 0) / pts.length, my = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const [x, y] of pts) { sxx += (x - mx) ** 2; syy += (y - my) ** 2; sxy += (x - mx) * (y - my); }
+  const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  // Alargada: la varianza a lo largo del eje, varias veces la de través.
+  const tr = sxx + syy, det = sxx * syy - sxy * sxy, l1 = tr / 2 + Math.sqrt(Math.max(0, (tr * tr) / 4 - det)), l2 = tr / 2 - Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
+  if (l1 < l2 * 4 || Math.abs(angle) < (20 * Math.PI) / 180) return undefined;
+  return angle;
+}
+
+/** La región girada (en radianes, alrededor de su centro), en un lienzo blanco que la contiene entera. */
+function rotateRegion(r: ReturnType<typeof prepareRegion>, angle: number): ReturnType<typeof prepareRegion> {
+  const { width: w, height: h } = r.rgba;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const W = Math.ceil(Math.abs(w * cos) + Math.abs(h * sin)), H = Math.ceil(Math.abs(w * sin) + Math.abs(h * cos));
+  const data = new Uint8Array(W * H * 4).fill(255), gray = new Uint8Array(W * H).fill(255), mask = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    // Del punto del lienzo nuevo al de la región (giro inverso).
+    const dx = x - W / 2, dy = y - H / 2;
+    const sx = Math.round(dx * cos + dy * sin + w / 2), sy = Math.round(-dx * sin + dy * cos + h / 2);
+    if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+    const i = sy * w + sx, o = y * W + x;
+    if (!r.mask[i]) continue;
+    mask[o] = 1; gray[o] = r.gray.data[i];
+    data[o * 4] = r.rgba.data[i * 4]; data[o * 4 + 1] = r.rgba.data[i * 4 + 1]; data[o * 4 + 2] = r.rgba.data[i * 4 + 2];
+  }
+  return { rgba: { width: W, height: H, data }, gray: { width: W, height: H, data: gray }, mask };
+}
+
+/** El texto de las líneas de una región preparada, con las reglas del idioma y los filtros contra el dibujo. */
+async function readLines(region: ReturnType<typeof prepareRegion>, lines: ReturnType<typeof textLines>, read: LineReader, lang?: string): Promise<ReadResult> {
+  const spanish = usesInvertedMarks(lang);
   const H = letterHeight(lines);
   // Los signos vistos por su forma se anotan con un marcador y se deciden al final (¡ o ¿) por el
   // signo de cierre que viene después.
@@ -271,6 +326,8 @@ async function readShape(page: Rgba, shape: Shape, read: LineReader, lang?: stri
   // Sin texto de verdad (dibujo marcado como bocadillo por error): sin ninguna palabra de dos letras,
   // signos sueltos o algo corto leído con poca seguridad.
   const alnum = (text.match(/[\p{L}\p{N}]/gu) ?? []).length;
-  if (!/\p{L}{2,}/u.test(text) || alnum < 2 || (alnum < 4 && confidence < 0.75) || (alnum < 8 && confidence < 0.5)) return { text: '', confidence: 0 };
+  // Un número suelto (página, contador) leído con mucha seguridad sí vale.
+  const number = /^\p{N}{1,4}$/u.test(text.trim()) && /[1-9]/.test(text) && confidence >= 0.95;
+  if ((!/\p{L}{2,}/u.test(text) && !number) || alnum < 2 || (alnum < 4 && confidence < 0.75) || (alnum < 8 && confidence < 0.5)) return { text: '', confidence: 0 };
   return { text, confidence };
 }
