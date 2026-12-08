@@ -163,3 +163,32 @@ test('bocadillo con trama alrededor dentro de la forma: solo cuenta el interior'
   const lines = textLines({ width: w, height: h, data: gray.map((v, i) => (inner[i] ? v : 255)) }, inner);
   assert.equal(lines.length, 2, JSON.stringify(lines.map((l) => [l.y0, l.y1])));
 });
+
+test('una línea partida por un hueco ancho se lee de izquierda a derecha aunque el trozo derecho empiece más arriba', () => {
+  // «MIERDA... MIRAD...»: dos grupos de letras a la misma altura, el derecho 1 px más arriba, con un
+  // hueco de varias letras entre ellos (lo que deja la línea en dos trozos).
+  const w = 400, h = 160, data = new Uint8Array(w * h).fill(255);
+  const letters = (x0: number, n: number, y0: number) => { for (let k = 0; k < n; k++) for (let y = y0; y < y0 + 24; y++) for (let x = x0 + k * 20; x < x0 + k * 20 + 12; x++) data[y * w + x] = 0; };
+  letters(30, 6, 21); letters(60, 4, 70); // primera línea y línea de abajo (para la mediana)
+  letters(30, 5, 120); letters(250, 5, 119); // la línea partida
+  const lines = textLines({ width: w, height: h, data });
+  const row = lines.filter((l) => l.y0 > 100);
+  assert.equal(row.length, 2, JSON.stringify(lines));
+  assert.ok(row[0].x0 < row[1].x0, 'primero el trozo de la izquierda');
+  assert.ok(lines.indexOf(row[0]) > lines.findIndex((l) => l.y0 < 100 && l.y0 > 50), 'después de la línea de encima');
+});
+
+test('texto claro sobre fondo oscuro: se invierte y salen sus líneas', async () => {
+  const { lightOnDark } = await import('../src/ocr/region.ts');
+  // Cartela negra de 200×60 con una línea de letras blancas.
+  const w = 200, h = 60, rgba = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) rgba[i * 4 + 3] = 255;
+  for (let k = 0; k < 8; k++) for (let y = 18; y < 42; y++) for (let x = 20 + k * 20; x < 32 + k * 20; x++) rgba.set([255, 255, 255], (y * w + x) * 4);
+  const r = prepareRegion({ width: w, height: h, data: rgba }, { x: 0, y: 0 }, { type: 'rect', x: 0, y: 0, w: 1, h: 1 }, w, h);
+  assert.equal(r.gray.data[0], 255, 'el fondo pasa a ser papel');
+  assert.equal(r.gray.data[20 * w + 25], 0, 'las letras, tinta');
+  assert.equal(r.rgba.data[(20 * w + 25) * 4], 0, 'también en la imagen que lee el modelo');
+  assert.equal(textLines(r.gray, r.mask).length, 1);
+  // Un bocadillo normal (tinta sobre papel) no se toca.
+  assert.equal(lightOnDark(new Uint8Array(400).map((_, i) => (i % 10 < 2 ? 0 : 255)), new Uint8Array(400).fill(1)), false);
+});

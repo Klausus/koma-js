@@ -149,10 +149,19 @@ export function textLines(g: Gray, mask?: Uint8Array): LineBox[] {
   // Las «líneas» mucho más bajas o más altas que las de texto son trazos sueltos del dibujo.
   const lh = lines.map((l) => l.y1 - l.y0 + 1).sort((a, b) => a - b);
   const medLine = lh[lh.length >> 1];
+  // Orden de lectura: por filas y, en cada fila, de izquierda a derecha. Una línea partida por un hueco
+  // ancho (unos puntos suspensivos entre dos palabras) deja dos trozos a la misma altura, y el de la
+  // derecha puede empezar un píxel más arriba: ordenar solo por arriba los cruzaba.
+  const kept = lines.filter((l) => l.y1 - l.y0 + 1 >= medLine * 0.55 && l.y1 - l.y0 + 1 <= medLine * 1.8)
+    .sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1));
+  const rows: Line[][] = [];
+  for (const l of kept) {
+    const row = rows.at(-1);
+    const sameRow = row?.some((o) => Math.min(o.y1, l.y1) - Math.max(o.y0, l.y0) + 1 >= Math.min(o.y1 - o.y0, l.y1 - l.y0) * 0.5);
+    if (row && sameRow) row.push(l); else rows.push([l]);
+  }
   // Margen alrededor de cada línea, como en los datos con los que se entrenó el modelo.
-  return lines
-    .filter((l) => l.y1 - l.y0 + 1 >= medLine * 0.55 && l.y1 - l.y0 + 1 <= medLine * 1.8)
-    .sort((a, b) => a.y0 - b.y0)
+  return rows.flatMap((r) => r.sort((a, b) => a.x0 - b.x0))
     .map((l) => {
       const lh = l.y1 - l.y0 + 1;
       return {

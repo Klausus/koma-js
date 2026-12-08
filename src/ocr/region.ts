@@ -48,6 +48,17 @@ export function prepareRegion(crop: Rgba, box: { x: number; y: number }, s: Shap
       data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 255;
     }
   }
+  // Texto claro sobre fondo oscuro (cartelas negras, pensamientos, onomatopeyas sobre una mancha): si
+  // lo oscuro es la mayor parte de la forma, se invierte, porque las líneas se buscan como tinta oscura
+  // sobre papel y el modelo lee mejor así. Si no, el fondo contaba como una mancha enorme de tinta y no
+  // salía ninguna línea.
+  if (lightOnDark(gray, mask)) {
+    for (let i = 0; i < w * h; i++) {
+      if (!mask[i]) continue;
+      gray[i] = 255 - gray[i];
+      data[i * 4] = 255 - data[i * 4]; data[i * 4 + 1] = 255 - data[i * 4 + 1]; data[i * 4 + 2] = 255 - data[i * 4 + 2];
+    }
+  }
   // Si la forma es más grande que el bocadillo, solo su interior: fuera la trama, el contorno y el dibujo.
   const inner = bubbleInterior(gray, mask, w, h);
   if (inner) for (let i = 0; i < w * h; i++) {
@@ -56,6 +67,17 @@ export function prepareRegion(crop: Rgba, box: { x: number; y: number }, s: Shap
     data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 255;
   }
   return { rgba: { width: w, height: h, data } as Rgba, gray: { width: w, height: h, data: gray }, mask };
+}
+
+/** ¿Es lo oscuro (por debajo del umbral de Otsu) la mayor parte de lo que hay dentro de la forma? */
+export function lightOnDark(gray: Uint8Array, mask: Uint8Array): boolean {
+  const inside = gray.filter((_, i) => mask[i]);
+  if (inside.length < 64) return false;
+  // Como en textLines: el umbral de Otsu, entre 60 y 200 (con solo dos tonos, Otsu da el más oscuro).
+  const t = Math.min(200, Math.max(60, otsu(inside)));
+  let dark = 0;
+  for (const v of inside) if (v < t) dark++;
+  return dark > inside.length * 0.55;
 }
 
 /**
@@ -191,6 +213,19 @@ export function cropOf(page: Rgba, box: { x: number; y: number; w: number; h: nu
  * La misma función sirve en el navegador y en Node: solo cambia cómo se ejecuta el modelo.
  */
 export async function readRegion(page: Rgba, shape: Shape, read: LineReader, lang?: string): Promise<ReadResult> {
+  const r = await readShape(page, shape, read, lang);
+  if (r.text) return r;
+  // Una región ajustada al texto (una cartela o una línea suelta, de unos pocos píxeles de alto) deja las
+  // letras tocando su borde, y eso se toma por el contorno del bocadillo: se descartaban todas. Si no se
+  // lee nada, se prueba otra vez con un margen alrededor.
+  const box = shapeBox(shape, page.width, page.height);
+  if (box.w < 4 || box.h < 4) return r;
+  const pad = Math.max(4, Math.round(Math.min(box.w, box.h) * 0.3));
+  const x0 = Math.max(0, box.x - pad), y0 = Math.max(0, box.y - pad), x1 = Math.min(page.width, box.x + box.w + pad), y1 = Math.min(page.height, box.y + box.h + pad);
+  return readShape(page, { type: 'rect', x: x0 / page.width, y: y0 / page.height, w: (x1 - x0) / page.width, h: (y1 - y0) / page.height }, read, lang);
+}
+
+async function readShape(page: Rgba, shape: Shape, read: LineReader, lang?: string): Promise<ReadResult> {
   const box = shapeBox(shape, page.width, page.height);
   if (box.w < 4 || box.h < 4) return { text: '', confidence: 0 };
   const region = prepareRegion(cropOf(page, box), box, shape, page.width, page.height);
