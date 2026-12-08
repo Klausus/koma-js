@@ -23,6 +23,8 @@ import type { InputFile } from './import.ts';
 import type { Manifest, Page, Panel, Shape, TextRegion, TranslationFile, TranslationRef } from './types.ts';
 import { assignPanels, StripDetector } from './webtoon.ts';
 import type { OcrEngine } from './ocr-node.ts';
+import type { TextDetEngine } from './textdet-node.ts';
+import { detectTextRegions } from './textdet.ts';
 import type { Lexicon } from './ocr/correct.ts';
 import { reviewTexts, wordsOf } from './ocr/lexicon.ts';
 
@@ -238,12 +240,23 @@ export async function detectPanelsIn(ws: Workspace, pages = ws.manifest.pages.ma
 }
 
 /** Detecta bocadillos y cartelas y añade los que no se solapan con un texto ya marcado. */
-export async function detectTextsIn(ws: Workspace, pages = ws.manifest.pages.map((_, i) => i), onPage?: (i: number) => void) {
+/**
+ * Detecta bocadillos, cartelas y demás texto en esas páginas y añade los que no estaban. Con `det` (el
+ * modelo de detección de texto, textDetEngine) se encuentran también el texto claro sobre fondo oscuro,
+ * el suelto sobre el dibujo y las onomatopeyas, y se descartan los «bocadillos» sin texto (caras); con
+ * `ocr`, además, las regiones nuevas dudosas se comprueban leyéndolas. Sin `det`, solo los bocadillos
+ * claros con contorno (detector clásico).
+ */
+export async function detectTextsIn(ws: Workspace, pages = ws.manifest.pages.map((_, i) => i), onPage?: (i: number) => void, opts: { det?: Pick<TextDetEngine, 'run'>; ocr?: Pick<OcrEngine, 'read'> } = {}) {
   let letterHeight: number | undefined, added = 0;
   for (const i of pages) {
-    const r = analyseBubbles(await pagePixels(ws, i), letterHeight ? { letterHeight } : {});
+    const px = await pagePixels(ws, i);
+    const r = analyseBubbles(px, letterHeight ? { letterHeight } : {});
     if (r.letterHeight) letterHeight = r.letterHeight;
-    added += addBubbles(ws, i, r.bubbles);
+    const found = opts.det
+      ? await detectTextRegions(px, opts.det.run, { bubbles: r.bubbles, ...(opts.ocr ? { verify: async (shape: Shape) => !!(await opts.ocr!.read(px, shape)).text } : {}) })
+      : r.bubbles;
+    added += addBubbles(ws, i, found);
     onPage?.(i);
   }
   return { pages: pages.length, added };

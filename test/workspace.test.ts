@@ -129,7 +129,7 @@ test('servidor MCP: herramientas, abrir, ver una página y errores claros', asyn
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [new URL('../src/cli.ts', import.meta.url).pathname, 'mcp'] }));
   try {
     const { tools } = await client.listTools();
-    for (const t of ['abrir_comic', 'ver_pagina', 'detectar_vinetas', 'fijar_vinetas', 'detectar_textos', 'fijar_textos', 'leer_ocr', 'escribir_textos', 'ver_tira', 'cortar_tira', 'validar', 'guardar']) assert.ok(tools.some((x) => x.name === t), t);
+    for (const t of ['abrir_comic', 'ver_pagina', 'detectar_vinetas', 'fijar_vinetas', 'detectar_textos', 'fijar_textos', 'leer_ocr', 'escribir_textos', 'ver_tira', 'cortar_tira', 'ver_motores', 'validar', 'guardar']) assert.ok(tools.some((x) => x.name === t), t);
     // Sin tuplas en los esquemas («items» con una lista): Codex descarta las herramientas que las tienen.
     for (const t of tools) assert.ok(!JSON.stringify(t.inputSchema).includes('"items":['), `${t.name}: esquema con tupla`);
     const text = (r: unknown) => ((r as { content: { type: string; text?: string }[] }).content).find((c) => c.type === "text")!.text!;
@@ -147,6 +147,11 @@ test('servidor MCP: herramientas, abrir, ver una página y errores claros', asyn
     assert.equal(fixed.vinetas.length, 2);
     const v = JSON.parse(text(await client.callTool({ name: 'validar', arguments: { comic: opened.comic } })));
     assert.equal(v.valido, true);
+    // Detección clásica (sin el modelo: en la CI no se descarga) y los motores del equipo.
+    const det = JSON.parse(text(await client.callTool({ name: 'detectar_textos', arguments: { comic: opened.comic, paginas: [2], metodo: 'clasico' } })));
+    assert.equal(det.motor.metodo, 'clasico');
+    const motores = JSON.parse(text(await client.callTool({ name: 'ver_motores', arguments: {} })));
+    assert.ok(motores.deteccion_de_texto && motores.ocr);
     // Tira vertical: ver los cortes y simular volver a cortarla.
     const strip = JSON.parse(text(await client.callTool({ name: 'abrir_comic', arguments: { ruta: WEBTOON } })));
     const seen = JSON.parse(text(await client.callTool({ name: 'ver_tira', arguments: { comic: strip.comic } })));

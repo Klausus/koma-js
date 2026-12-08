@@ -51,7 +51,7 @@ async function loadOrt(): Promise<Ort> {
 }
 
 /** Proveedor de ONNX Runtime para la GPU en este sistema: WebGPU, DirectML (Windows) o CUDA (Linux). */
-function gpuProvider(ort: Ort): string | undefined {
+export function gpuProvider(ort: Ort): string | undefined {
   const list = (ort as { listSupportedBackends?: () => { name: string; bundled: boolean }[] }).listSupportedBackends?.() ?? [];
   return ['webgpu', 'dml', 'cuda'].find((n) => list.some((b) => b.name === n));
 }

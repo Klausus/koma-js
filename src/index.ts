@@ -45,6 +45,8 @@ export { PRESETS, PRESET_ALIASES, resolveTransform, resizeArea, targetSize, tran
 export type { Encoder, ImageFormat, ImageTransform, Preset, TransformOptions, TransformResult, TransformStats } from './transform.ts';
 export { encodePng, isGray } from './png.ts';
 export { encodeJpeg, jpegInfo, jpegQualityTable } from './jpeg.ts';
+export { benchmarkTextDet, combineTextDetections, dbBoxes, DEFAULT_TEXT_DET, detectTextLines, detectTextRegions, groupTextLines } from './textdet.ts';
+export type { CombineOptions, TextBox, TextDetOptions, TextDetRunner } from './textdet.ts';
 export type { JpegInfo, JpegOptions } from './jpeg.ts';
 export type { PdfImportOptions } from './pdfimport.ts';
 export { PdfDocument, PdfError } from './pdf.ts';
@@ -61,7 +63,7 @@ export type { DepthInfer, DepthOptions, DepthTensor, MotionOptions, PageDepthInp
 export { autoCuts, composeTramo, cutCrosses, defaultMaxHeight, fitCuts, inGap, planRecut, snapCut, stripBlocked, stripCuts, stripGaps, stripSpans } from './recut.ts';
 export type { CutOptions, RecutOptions, RecutPiece, RecutPlan, RecutTramo, Span, StripCut } from './recut.ts';
 // OCR (PP-OCRv5): partes universales. El motor para Node está en koma-js/node (ocrEngine).
-export { OCR_MODELS, ocrModelFor, parseCharDict } from './ocr/models.ts';
+export { OCR_MODELS, ocrModelFor, parseCharDict, TEXT_DET_MODEL } from './ocr/models.ts';
 export type { OcrModel } from './ocr/models.ts';
 export { bubbleInterior, cropOf as cropRegion, lineTensor, normalizeCase, prepareRegion, readRegion } from './ocr/region.ts';
 export type { LineReader, ReadResult, Rgba as OcrImage } from './ocr/region.ts';

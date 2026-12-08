@@ -25,6 +25,12 @@ ocr      Lee con OCR (PP-OCRv5, en tu equipo) el texto de los bocadillos y lo es
            -o, --output <f>     CBZ de salida (por defecto, <nombre>.koma.cbz; si ya era Koma, el mismo
                                 archivo con --force)
            --detect             Detectar bocadillos también en las páginas que ya tienen regiones
+           --classic            Detectar solo bocadillos claros con contorno, sin el modelo de
+                                detección de texto (por defecto se usa: encuentra también cartelas
+                                oscuras, texto suelto y onomatopeyas; 4,8 MB que se descargan la
+                                primera vez)
+           --device <d>         Dónde detectar el texto: auto (lo más rápido en este equipo, medido la
+                                primera vez), gpu o cpu
            --panels             Detectar antes las viñetas en las páginas que no tienen
            --force              Releer las regiones que ya tienen texto, y sobrescribir el CBZ de salida
            --no-dict            En español, no revisar con diccionario (por defecto se revisa con el
@@ -339,13 +345,25 @@ async function doOcr(input: string) {
       const todo = pages.map((p, i) => (p.panels?.length ? -1 : i)).filter((i) => i >= 0);
       if (todo.length) { const r = await detectPanelsIn(ws, todo); log(`Viñetas: ${r.panels} en ${r.pages} páginas.`); }
     }
+    const engine = await ocrEngine(lang, { onDownload: log });
     const noTexts = pages.map((p, i) => (p.texts?.length ? -1 : i)).filter((i) => i >= 0);
     const detectOn = flags.has('--detect') ? pages.map((_, i) => i) : noTexts;
     if (detectOn.length) {
-      const r = await detectTextsIn(ws, detectOn, (i) => { if (!quiet) process.stderr.write(`\rBocadillos: página ${i + 1} de ${pages.length}`); });
-      log(`\rBocadillos: ${r.added} nuevos en ${r.pages} páginas.          `);
+      let det: import('./textdet-node.ts').TextDetEngine | undefined;
+      if (!flags.has('--classic')) {
+        const d = String(flag('--device') ?? 'auto');
+        if (!['auto', 'gpu', 'cpu'].includes(d)) throw new Error('--device: auto, gpu o cpu.');
+        try {
+          const { textDetEngine } = await import('./textdet-node.ts');
+          det = await textDetEngine({ device: d as 'auto' | 'gpu' | 'cpu', onDownload: log, onFallback: log });
+          log(`Detección de texto en ${det.backend === 'gpu' ? 'la GPU' : 'la CPU'}: ${det.why}.`);
+        } catch (e) { log(`Sin el modelo de detección de texto (${(e as Error).message}): solo bocadillos claros.`); }
+      }
+      try {
+        const r = await detectTextsIn(ws, detectOn, (i) => { if (!quiet) process.stderr.write(`\rTextos: página ${i + 1} de ${pages.length}`); }, { ...(det ? { det, ocr: engine } : {}) });
+        log(`\rTextos: ${r.added} regiones nuevas en ${r.pages} páginas.          `);
+      } finally { await det?.close(); }
     }
-    const engine = await ocrEngine(lang, { onDownload: log });
     const lexicon = flags.has('--no-dict') ? undefined : await loadLexicon(lang, { onDownload: log });
     const t0 = Date.now();
     const results = await ocrTexts(ws, engine, { force: flags.has('--force'), ...(lexicon ? { lexicon } : {}), onPage: (i, n) => { if (!quiet) process.stderr.write(`\rOCR: página ${i + 1} de ${pages.length} (${n} textos)`); } });

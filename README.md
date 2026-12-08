@@ -295,7 +295,7 @@ Mi tomo.cbz
 npx koma ocr "Tomo 1.cbz" --lang es        # → «Tomo 1.koma.cbz» con la transcripción
 ```
 
-Lee con PP-OCRv5 (PaddlePaddle, Apache-2.0), en tu equipo, el texto de los bocadillos y lo escribe en la transcripción (el texto rotulado en las imágenes, `source.tool` anotado). Si una página no tiene regiones de texto, antes detecta los bocadillos y cartelas (`--detect` en todas; `--panels` también las viñetas). Es el mismo procesado que el del editor koma-studio: líneas, signos «¡» y «¿», palabras partidas con guion y, en español, las reglas del rotulado.
+Lee con PP-OCRv5 (PaddlePaddle, Apache-2.0), en tu equipo, el texto de los bocadillos y lo escribe en la transcripción (el texto rotulado en las imágenes, `source.tool` anotado). Si una página no tiene regiones de texto, antes detecta el texto (`--detect` en todas; `--panels` también las viñetas): con el modelo de detección de texto PP-OCRv5 det (4,8 MB, Apache-2.0, se descarga la primera vez), que encuentra también cartelas oscuras, texto suelto sobre el dibujo y onomatopeyas y descarta las caras que parecen bocadillos, y comprueba con el OCR las regiones nuevas dudosas. `--classic`, solo los bocadillos claros con contorno. `--device auto|gpu|cpu`: en automático, la primera vez mide si va más deprisa en la GPU o en la CPU de este equipo y lo recuerda. Es el mismo procesado que el del editor koma-studio: líneas, signos «¡» y «¿», palabras partidas con guion y, en español, las reglas del rotulado.
 
 - Necesita `onnxruntime-node` (dependencia opcional, se instala con koma-js).
 - El modelo del idioma (8–17 MB: alfabeto latino, chino y japonés horizontal, coreano o cirílico) se descarga la primera vez de Hugging Face, fijado por commit y comprobado por su huella, a la caché de koma (`~/Library/Caches/koma`, `~/.cache/koma`, `%LOCALAPPDATA%\koma` o `KOMA_CACHE`).
@@ -333,7 +333,8 @@ Calcula, en tu equipo, los mapas de profundidad del efecto de paralaje (extensi�
 | `abrir_comic`, `resumen`, `cerrar` | Abrir un CBZ, una carpeta, un CBR, un PDF, un EPUB…; su estado (páginas sin viñetas o sin textos, mapas de profundidad, traducciones y cuánto llevan) |
 | `ver_pagina` | La página o una zona con las viñetas (rojo) y los textos (azul) dibujados y numerados en orden de lectura, y la lista de sus ids, formas y textos |
 | `detectar_vinetas`, `fijar_vinetas` | Detectarlas (en una tira vertical, la tira entera) y corregirlas en una página |
-| `detectar_textos`, `fijar_textos` | Detectar bocadillos y cartelas, y corregirlos (añadir los que faltan, quitar los que sobran, ajustar formas y tipos) |
+| `detectar_textos`, `fijar_textos` | Detectar el texto (con el modelo, por defecto: también cartelas oscuras, texto suelto y onomatopeyas; o el detector clásico; en la GPU o la CPU) y corregirlo (añadir lo que falta, quitar lo que sobra, ajustar formas y tipos) |
+| `ver_motores` | Dónde se ejecuta cada cosa en este equipo (detección de texto, OCR, profundidad) y lo medido para elegir en automático; también volver a medir |
 | `leer_ocr`, `ver_textos`, `escribir_textos` | OCR con la seguridad de cada texto (en español, revisado con diccionario); revisar y escribir la transcripción o una traducción |
 | `revisar_textos` | Revisión con diccionario (español) de la transcripción o de una traducción: correcciones claras y palabras desconocidas; con `aplicar`, las escribe |
 | `anadir_traduccion` | Una traducción nueva (la traduce la propia IA) |
@@ -404,6 +405,8 @@ Nada se escribe en el disco hasta `guardar`. Necesita `@modelcontextprotocol/sdk
 | `importPath`, `importWebtoonPath`, `writeCbzFile` (`koma-js/node`) | Lo mismo desde disco: carpeta, CBZ o CBR. |
 | `readRegion`, `cleanSpanish`, `correctSpanish`, `OCR_MODELS` | OCR: procesado de una región, reglas del español, corrección con diccionario y modelos PP-OCRv5 (universales; el motor lo aporta quien llama). |
 | `DICTIONARIES`, `buildLexicon`, `reviewTexts` | Diccionarios del español (catálogo fijado por commit y huella), léxico (nspell) y revisión de unos textos (universales; en Node, `loadLexicon` los descarga). |
+| `textDetEngine({ device })`, `ensureTextDetModel` (`koma-js/node`) | Detección de texto en Node con ONNX Runtime: en automático, lo más rápido de este equipo (GPU o CPU, medido una vez). `detectTextsIn(ws, pages, onPage, { det, ocr })` la usa. |
+| `detectTextLines`, `groupTextLines`, `combineTextDetections`, `detectTextRegions`, `benchmarkTextDet`, `TEXT_DET_MODEL` | Detección de texto con PP-OCRv5 det (universal: quien llama ejecuta el modelo): líneas, regiones, combinación con los bocadillos y medida de velocidad. |
 | `ocrEngine(lang)`, `openWorkspace`, `saveWorkspace` (`koma-js/node`) | OCR en Node con ONNX Runtime, y un cómic abierto para editarlo y guardarlo (lo usan `koma ocr` y `koma mcp`). |
 | `renderOverlay(pixels, page)` | La página con las viñetas y los textos dibujados y numerados (universal). |
 | `bbox`, `contains`, `canonicalLang`, `selectTranslation`... | Funciones sueltas de geometría e idioma. |

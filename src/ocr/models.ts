@@ -38,6 +38,17 @@ export const OCR_MODELS: OcrModel[] = [
   },
 ];
 
+/**
+ * Detección de texto (PP-OCRv5 mobile det, Apache-2.0): dónde hay líneas de texto en la página, con
+ * cualquier fondo y color. Sirve para todos los idiomas. Lo usan la detección de bocadillos en Node
+ * (textDetEngine) y en koma-studio.
+ */
+export const TEXT_DET_MODEL = {
+  id: 'det', label: 'Detección de texto',
+  repo: 'PaddlePaddle/PP-OCRv5_mobile_det_onnx', revision: 'e6f4fa85f00e168c862bc462aebca69eef9b3d3d',
+  sha256: 'a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d', size: 4_826_518,
+} as const;
+
 /** Modelo para un idioma (etiqueta BCP 47). */
 export function ocrModelFor(lang: string | undefined): OcrModel | undefined {
   const primary = lang?.toLowerCase().split('-')[0];

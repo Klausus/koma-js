@@ -31,7 +31,7 @@ const INSTRUCTIONS = `Herramientas para preparar cómics, mangas y webtoons en f
 Flujo habitual:
 1. abrir_comic con la ruta del archivo (CBZ, carpeta de imágenes, CBR, PDF, EPUB…).
 2. detectar_vinetas en todo el cómic; después, ver_pagina con marcas «vinetas» y corregir con fijar_vinetas lo que no cuadre (viñetas partidas, unidas, que faltan, orden de lectura).
-3. detectar_textos; ver_pagina con marcas «textos» y corregir con fijar_textos (bocadillos que faltan, que sobran —sobre todo caras y dibujo marcados como bocadillo— o mal ajustados; cartelas, carteles y onomatopeyas también son textos, incluidas las pequeñas). Un bocadillo, una región: si la detección une dos bocadillos pegados (o un globo doble), sepáralos.
+3. detectar_textos (por defecto con el modelo de detección de texto, que encuentra también cartelas oscuras, texto suelto y onomatopeyas; dónde se ejecuta, con ver_motores); ver_pagina con marcas «textos» y corregir con fijar_textos (bocadillos que faltan, que sobran —sobre todo caras y dibujo marcados como bocadillo— o mal ajustados; cartelas, carteles y onomatopeyas también son textos, incluidas las pequeñas). Un bocadillo, una región: si la detección une dos bocadillos pegados (o un globo doble), sepáralos.
    En una tira vertical (webtoon), con las viñetas y los textos ya revisados: ver_tira y, si algún corte entre tramos parte una viñeta o un texto, o hay tramos demasiado altos, cortar_tira (antes de calcular la profundidad). Las páginas se renumeran: vuelve a mirarlas con ver_pagina.
 4. leer_ocr (indica el idioma de las imágenes si el cómic no tiene transcripción; en español revisa con diccionario lo leído); revisar con ver_textos —y revisar_textos para lo corregido a mano— y corregir con escribir_textos en la transcripción. Revisa cada texto de cerca, con la zona de ver_pagina, y no a partir de la página entera: ahí se leen mal los signos y las letras parecidas.
    La transcripción es lo que pone en la imagen, letra a letra y signo a signo: no corrijas al rotulista (si pone «SI» sin tilde o «¿¡», se deja así), no añadas ni quites signos («¡¿…?!», «...», «..», «:», «~», «—»), conserva las letras repetidas tal cual («¿QUÉEE?», «UUUUUH...») y no cambies palabras que parezcan erratas sin mirarlas («LITERATURA» no es «LITERALMENTE»). Une las líneas y las palabras partidas con guion de final de línea. Las mayúsculas, como en la imagen.
@@ -45,6 +45,27 @@ Convenciones: las páginas se numeran desde 1. Las formas van en proporción de 
 
 const comics = new Map<string, Workspace>();
 const engines = new Map<string, OcrEngine>();
+const detEngines = new Map<string, import('./textdet-node.ts').TextDetEngine>();
+/** Motor de detección de texto (uno por dispositivo pedido, reutilizado). */
+async function textDet(device: 'auto' | 'gpu' | 'cpu', remeasure = false) {
+  let e = detEngines.get(device);
+  if (!e) {
+    const { textDetEngine } = await import('./textdet-node.ts');
+    e = await textDetEngine({ device, remeasure, onFallback: (m) => depthNotes.push(m) });
+    detEngines.set(device, e);
+  }
+  return e;
+}
+/** Motor de OCR de un idioma (reutilizado). */
+async function ocrFor(lang: string) {
+  let engine = engines.get(lang);
+  if (!engine) {
+    const { ocrEngine } = await import('./ocr-node.ts');
+    engine = await ocrEngine(lang);
+    engines.set(lang, engine);
+  }
+  return engine;
+}
 let depthEngineP: Promise<DepthEngine> | undefined;
 /** Avisos del motor de profundidad (la GPU falló y se pasó a la CPU…), para la próxima respuesta. */
 const depthNotes: string[] = [];
@@ -229,13 +250,47 @@ export async function serveMcp() {
   }));
 
   server.registerTool('detectar_textos', {
-    title: 'Detectar bocadillos y cartelas',
-    description: 'Detecta bocadillos y cartelas en las páginas indicadas y añade los que no se solapan con un texto ya marcado. Puede marcar dibujo como bocadillo o dejarse alguno: revísalo con ver_pagina.',
-    inputSchema: { comic, paginas: pages },
-  }, tool(async ({ comic: c, paginas }: { comic: string; paginas?: number[] }) => {
+    title: 'Detectar bocadillos, cartelas y demás texto',
+    description: 'Detecta el texto de las páginas indicadas y añade las regiones que no se solapan con un texto ya marcado. Por defecto con el modelo de detección de texto (PP-OCRv5 det, 4,8 MB la primera vez): encuentra también cartelas oscuras, texto suelto sobre el dibujo y onomatopeyas, y descarta caras y dibujo; las regiones nuevas dudosas se comprueban leyéndolas si se sabe el idioma. Con método «clasico», solo bocadillos claros con contorno. Puede dejarse alguno o marcar algo de más: revísalo con ver_pagina.',
+    inputSchema: {
+      comic, paginas: pages,
+      metodo: z.enum(['modelo', 'clasico']).optional().describe('modelo (por defecto) o clasico'),
+      dispositivo: z.enum(['auto', 'gpu', 'cpu']).optional().describe('Dónde ejecutar el modelo: auto (por defecto: lo más rápido en este equipo, medido la primera vez), gpu o cpu'),
+      idioma: z.string().optional().describe('Idioma del texto (BCP 47), para comprobar las regiones dudosas leyéndolas; si el cómic ya tiene transcripción, el suyo'),
+    },
+  }, tool(async ({ comic: c, paginas, metodo, dispositivo, idioma }: { comic: string; paginas?: number[]; metodo?: 'modelo' | 'clasico'; dispositivo?: 'auto' | 'gpu' | 'cpu'; idioma?: string }) => {
     const ws = getComic(c);
-    const r = await detectTextsIn(ws, pagesArg(ws, paginas));
-    return ok({ paginas: r.pages, nuevos: r.added, por_pagina: ws.manifest.pages.map((p, i) => ({ pagina: i + 1, textos: p.texts?.length ?? 0 })) });
+    let det: import('./textdet-node.ts').TextDetEngine | undefined, aviso: string | undefined;
+    if (metodo !== 'clasico') {
+      try { det = await textDet(dispositivo ?? 'auto'); } catch (e) { aviso = `Sin el modelo de detección de texto (${(e as Error).message}): solo bocadillos claros.`; }
+    }
+    const lang = ws.manifest.translations?.find((r) => r.lettering === 'image')?.lang ?? idioma;
+    const ocr = det && lang ? await ocrFor(lang).catch(() => undefined) : undefined;
+    const r = await detectTextsIn(ws, pagesArg(ws, paginas), undefined, { ...(det ? { det, ...(ocr ? { ocr } : {}) } : {}) });
+    return ok({
+      paginas: r.pages, nuevos: r.added,
+      motor: det ? { metodo: 'modelo', dispositivo: det.backend === 'gpu' ? 'GPU' : 'CPU', por_que: det.why, comprobadas_con_ocr: !!ocr } : { metodo: 'clasico' },
+      ...(aviso || depthNotes.length ? { avisos: [...(aviso ? [aviso] : []), ...depthNotes.splice(0)] } : {}),
+      por_pagina: ws.manifest.pages.map((p, i) => ({ pagina: i + 1, textos: p.texts?.length ?? 0 })),
+    });
+  }));
+
+  server.registerTool('ver_motores', {
+    title: 'Dónde se ejecuta cada cosa',
+    description: 'Motores de este equipo: detección de texto (GPU o CPU, y lo medido para elegir en «automático»), OCR (CPU) y profundidad. Con volver_a_medir, mide otra vez qué es más rápido para la detección de texto (por ejemplo, tras cambiar de equipo o de controlador).',
+    inputSchema: { volver_a_medir: z.boolean().optional() },
+  }, tool(async ({ volver_a_medir }: { volver_a_medir?: boolean }) => {
+    const { textDetSpeed } = await import('./textdet-node.ts');
+    if (volver_a_medir) { await detEngines.get('auto')?.close(); detEngines.delete('auto'); await textDet('auto', true); }
+    const speed = await textDetSpeed().catch(() => undefined);
+    const auto = detEngines.get('auto');
+    const { detectNodeDepthDevice } = await import('./depth-node.ts');
+    const dev = await detectNodeDepthDevice().catch(() => undefined);
+    return ok({
+      deteccion_de_texto: { modelo: 'PP-OCRv5 mobile det', medido_ms_por_pagina: speed ?? 'aún sin medir (se mide al detectar por primera vez en automático)', ...(auto ? { automatico: `${auto.backend === 'gpu' ? 'GPU' : 'CPU'}: ${auto.why}` } : {}) },
+      ocr: { dispositivo: 'CPU', idiomas_cargados: [...engines.keys()] },
+      profundidad: dev ? { gpu: dev.gpu?.name ?? `no (${dev.gpuWhy ?? 'no disponible'})`, nucleos: dev.cores, memoria_gb: dev.memory } : 'sin onnxruntime-node',
+    });
   }));
 
   server.registerTool('fijar_textos', {
@@ -281,12 +336,7 @@ export async function serveMcp() {
     const ws = getComic(c);
     const lang = ws.manifest.translations?.find((r) => r.lettering === 'image')?.lang ?? idioma;
     if (!lang) throw new Error('Indica el idioma del texto de las imágenes (idioma).');
-    let engine = engines.get(lang);
-    if (!engine) {
-      const { ocrEngine } = await import('./ocr-node.ts');
-      engine = await ocrEngine(lang);
-      engines.set(lang, engine);
-    }
+    const engine = await ocrFor(lang);
     const { loadLexicon } = await import('./ocr-node.ts');
     const lexicon = diccionario === false ? undefined : await loadLexicon(lang);
     const res = await ocrTexts(ws, engine, { pages: paginas?.length ? pagesArg(ws, paginas) : undefined, regions: regiones, force: releer, ...(lexicon ? { lexicon } : {}) });
@@ -603,7 +653,7 @@ export async function serveMcp() {
   }));
 
   // Se cierra todo al terminar.
-  const closeAll = async () => { for (const e of engines.values()) await e.close().catch(() => {}); if (depthEngineP) await (await depthEngineP.catch(() => undefined))?.close().catch(() => {}); for (const ws of comics.values()) await ws.close().catch(() => {}); };
+  const closeAll = async () => { for (const e of engines.values()) await e.close().catch(() => {}); for (const e of detEngines.values()) await e.close().catch(() => {}); if (depthEngineP) await (await depthEngineP.catch(() => undefined))?.close().catch(() => {}); for (const ws of comics.values()) await ws.close().catch(() => {}); };
   process.on('SIGINT', () => { closeAll().finally(() => process.exit(0)); });
   await server.connect(new StdioServerTransport());
 }
