@@ -74,7 +74,8 @@ export async function detectWebDepthDevice(nav: { gpu?: unknown; hardwareConcurr
     else if (a.info?.isFallbackAdapter || a.isFallbackAdapter) dev.gpuWhy = 'Solo hay una GPU emulada por software (más lenta que la CPU)';
     else {
       const i = a.info ?? {};
-      const name = [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(' ').trim() || 'GPU';
+      // Sin repetir: Safari da «apple» como fabricante y como arquitectura; Firefox no da ninguno.
+      const name = [...new Set([i.vendor, i.architecture, i.device, i.description].filter(Boolean))].join(' ').trim() || 'GPU';
       dev.gpu = { name, f16: a.features.has('shader-f16') };
     }
   } catch (e) { dev.gpuWhy = `WebGPU no funciona: ${(e as Error).message}`; }
